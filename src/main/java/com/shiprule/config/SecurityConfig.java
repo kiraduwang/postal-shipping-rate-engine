@@ -16,6 +16,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import java.util.Arrays;
 
@@ -36,13 +39,27 @@ public class SecurityConfig {
     @Bean
     @Order(1)
     public SecurityFilterChain apiAndSoapSecurityFilterChain(HttpSecurity http) throws Exception {
+        // Explicit PathPatternRequestMatcher works across both DispatcherServlet (/api/**)
+        // and Spring-WS MessageDispatcherServlet (/ws/**).
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher apiAndWs = new OrRequestMatcher(
+                paths.matcher("/api/**"),
+                paths.matcher("/ws"),
+                paths.matcher("/ws/**")
+        );
+
         return http
-                .securityMatcher("/api/**", "/ws/**")
+                .securityMatcher(apiAndWs)
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/rates/**", "/ws/**").hasAuthority("SCOPE_rates:read")
-                        .requestMatchers("/api/v1/shipments/**").hasAuthority("SCOPE_shipments:write")
+                        .requestMatchers(
+                                paths.matcher("/api/v1/rates/**"),
+                                paths.matcher("/ws"),
+                                paths.matcher("/ws/**")
+                        ).hasAuthority("SCOPE_rates:read")
+                        .requestMatchers(paths.matcher("/api/v1/shipments/**"))
+                        .hasAuthority("SCOPE_shipments:write")
                         .anyRequest().authenticated()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
@@ -52,13 +69,22 @@ public class SecurityConfig {
     @Bean
     @Order(2)
     public SecurityFilterChain adminAndOpsSecurityFilterChain(HttpSecurity http) throws Exception {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         return http
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                        .requestMatchers("/login", "/error").permitAll()
-                        .requestMatchers("/", "/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/actuator/info", "/actuator/metrics", "/actuator/metrics/**").hasRole("ADMIN")
-                        .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasRole("ADMIN")
+                        .requestMatchers(paths.matcher("/actuator/health"), paths.matcher("/actuator/health/**")).permitAll()
+                        .requestMatchers(paths.matcher("/login"), paths.matcher("/error")).permitAll()
+                        .requestMatchers(paths.matcher("/"), paths.matcher("/admin/**")).hasRole("ADMIN")
+                        .requestMatchers(
+                                paths.matcher("/actuator/info"),
+                                paths.matcher("/actuator/metrics"),
+                                paths.matcher("/actuator/metrics/**")
+                        ).hasRole("ADMIN")
+                        .requestMatchers(
+                                paths.matcher("/swagger-ui/**"),
+                                paths.matcher("/swagger-ui.html"),
+                                paths.matcher("/v3/api-docs/**")
+                        ).hasRole("ADMIN")
                         .anyRequest().denyAll()
                 )
                 .formLogin(Customizer.withDefaults())
