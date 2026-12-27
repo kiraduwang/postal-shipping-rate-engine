@@ -86,10 +86,10 @@ shiprule:
   outbox:
     enabled: true
     poll-delay-ms: 1000
-    batch-size: 50
+    batch-size: 10
     max-retries: 5
     send-timeout-seconds: 12
-    lease-seconds: 60
+    lease-seconds: 180
   ai:
     enabled: ${SHIPRULE_AI_ENABLED:false}
     confidence-threshold: 0.85

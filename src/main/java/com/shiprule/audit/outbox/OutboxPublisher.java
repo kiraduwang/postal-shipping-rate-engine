@@ -23,9 +23,11 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Three-stage outbox publisher:
- * 1) Short DB transaction claims PENDING (or lease-expired PROCESSING) rows via FOR UPDATE SKIP LOCKED.
+ * 1) Short DB transaction claims PENDING (or lease-expired PROCESSING) rows via FOR UPDATE SKIP LOCKED
+ *    with a unique per-batch claim token.
  * 2) Kafka sends execute outside any open DB transaction so locks/connections are never held during network I/O.
- * 3) Short DB transaction conditionally marks each claimed row PUBLISHED or schedules exponential retry backoff.
+ * 3) Short DB transaction performs an atomic conditional UPDATE gated on (id, status='PROCESSING', claimed_by=claimToken)
+ *    so a stale worker whose lease expired can never overwrite a concurrent reclamation.
  */
 @Component
 public class OutboxPublisher {
@@ -38,7 +40,6 @@ public class OutboxPublisher {
     private final ObjectMapper objectMapper;
     private final ShipRuleMetrics metrics;
     private final TransactionTemplate transactionTemplate;
-    private final String instanceId = "outbox-" + UUID.randomUUID().toString().substring(0, 8);
     private final boolean enabled;
     private final int batchSize;
     private final int maxRetries;
@@ -52,11 +53,14 @@ public class OutboxPublisher {
             ShipRuleMetrics metrics,
             TransactionTemplate transactionTemplate,
             @Value("${shiprule.outbox.enabled:true}") boolean enabled,
-            @Value("${shiprule.outbox.batch-size:50}") int batchSize,
+            @Value("${shiprule.outbox.batch-size:10}") int batchSize,
             @Value("${shiprule.outbox.max-retries:5}") int maxRetries,
             @Value("${shiprule.outbox.send-timeout-seconds:12}") long sendTimeoutSeconds,
-            @Value("${shiprule.outbox.lease-seconds:60}") long leaseSeconds
+            @Value("${shiprule.outbox.lease-seconds:180}") long leaseSeconds
     ) {
+        if (batchSize <= 0 || sendTimeoutSeconds <= 0 || leaseSeconds <= 0) {
+            throw new IllegalArgumentException("Outbox batchSize, sendTimeoutSeconds, and leaseSeconds must be positive.");
+        }
         this.outboxRepository = outboxRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
@@ -78,7 +82,8 @@ public class OutboxPublisher {
             return 0;
         }
 
-        List<OutboxEvent> claimed = claimBatch();
+        String claimToken = "batch-" + UUID.randomUUID();
+        List<OutboxEvent> claimed = claimBatch(claimToken);
         int publishedCount = 0;
 
         for (OutboxEvent event : claimed) {
@@ -109,15 +114,20 @@ public class OutboxPublisher {
                 ));
 
                 kafkaTemplate.send(record).get(sendTimeoutSeconds, TimeUnit.SECONDS);
-                markPublished(event.getId());
-                publishedCount++;
+                boolean updated = markPublished(event.getId(), claimToken);
+                if (updated) {
+                    publishedCount++;
+                } else {
+                    log.warn("Outbox event {} lease '{}' was already reclaimed before publish finalization",
+                            event.getEventId(), claimToken);
+                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 log.warn("Outbox publisher interrupted during Kafka send for event {}; stopping batch",
                         event.getEventId());
                 break;
             } catch (Exception ex) {
-                markRetryOrFailed(event.getId(), ex);
+                markRetryOrFailed(event, claimToken, ex);
                 metrics.recordAuditPublishFailure();
             }
         }
@@ -125,7 +135,7 @@ public class OutboxPublisher {
         return publishedCount;
     }
 
-    private List<OutboxEvent> claimBatch() {
+    private List<OutboxEvent> claimBatch(String claimToken) {
         List<OutboxEvent> result = transactionTemplate.execute(status -> {
             Instant now = Instant.now();
             Instant leaseCutoff = now.minusSeconds(leaseSeconds);
@@ -133,53 +143,53 @@ public class OutboxPublisher {
             for (OutboxEvent event : batch) {
                 event.setStatus(OutboxStatus.PROCESSING);
                 event.setClaimedAt(now);
-                event.setClaimedBy(instanceId);
+                event.setClaimedBy(claimToken);
             }
             return outboxRepository.saveAllAndFlush(batch);
         });
         return result == null ? Collections.emptyList() : result;
     }
 
-    private void markPublished(Long outboxId) {
-        transactionTemplate.executeWithoutResult(status ->
-                outboxRepository.findByIdAndStatusAndClaimedBy(outboxId, OutboxStatus.PROCESSING, instanceId)
-                        .ifPresent(event -> {
-                            event.setStatus(OutboxStatus.PUBLISHED);
-                            event.setPublishedAt(Instant.now());
-                            event.setClaimedAt(null);
-                            event.setClaimedBy(null);
-                            event.setNextAttemptAt(null);
-                            event.setLastError(null);
-                            outboxRepository.save(event);
-                        })
+    private boolean markPublished(Long outboxId, String claimToken) {
+        Boolean updated = transactionTemplate.execute(status ->
+                outboxRepository.markPublishedIfOwned(outboxId, claimToken, Instant.now()) > 0
         );
+        return Boolean.TRUE.equals(updated);
     }
 
-    private void markRetryOrFailed(Long outboxId, Exception ex) {
-        transactionTemplate.executeWithoutResult(status ->
-                outboxRepository.findByIdAndStatusAndClaimedBy(outboxId, OutboxStatus.PROCESSING, instanceId)
-                        .ifPresent(event -> {
-                            int nextRetry = event.getRetryCount() + 1;
-                            event.setRetryCount(nextRetry);
-                            event.setLastError(truncateError(ex.getMessage()));
-                            event.setClaimedAt(null);
-                            event.setClaimedBy(null);
+    private void markRetryOrFailed(OutboxEvent event, String claimToken, Exception ex) {
+        int nextRetry = event.getRetryCount() + 1;
+        String truncatedError = truncateError(ex.getMessage());
+        OutboxStatus nextStatus;
+        Instant nextAttemptAt;
 
-                            if (nextRetry >= maxRetries) {
-                                event.setStatus(OutboxStatus.FAILED);
-                                event.setNextAttemptAt(null);
-                                log.error("Outbox event {} exceeded max retries ({}) and was marked FAILED",
-                                        event.getEventId(), maxRetries, ex);
-                            } else {
-                                long backoffSeconds = Math.min(MAX_BACKOFF_SECONDS, 1L << Math.min(nextRetry, 6));
-                                event.setStatus(OutboxStatus.PENDING);
-                                event.setNextAttemptAt(Instant.now().plusSeconds(backoffSeconds));
-                                log.warn("Outbox publish failed for event {} (attempt {}/{}); retrying in {}s: {}",
-                                        event.getEventId(), nextRetry, maxRetries, backoffSeconds, ex.getMessage());
-                            }
-                            outboxRepository.save(event);
-                        })
-        );
+        if (nextRetry >= maxRetries) {
+            nextStatus = OutboxStatus.FAILED;
+            nextAttemptAt = null;
+            log.error("Outbox event {} exceeded max retries ({}) and was marked FAILED",
+                    event.getEventId(), maxRetries, ex);
+        } else {
+            long backoffSeconds = Math.min(MAX_BACKOFF_SECONDS, 1L << Math.min(nextRetry, 6));
+            nextStatus = OutboxStatus.PENDING;
+            nextAttemptAt = Instant.now().plusSeconds(backoffSeconds);
+            log.warn("Outbox publish failed for event {} (attempt {}/{}); retrying in {}s: {}",
+                    event.getEventId(), nextRetry, maxRetries, backoffSeconds, ex.getMessage());
+        }
+
+        transactionTemplate.executeWithoutResult(status -> {
+            int updated = outboxRepository.markFailureIfOwned(
+                    event.getId(),
+                    claimToken,
+                    nextStatus.name(),
+                    nextRetry,
+                    truncatedError,
+                    nextAttemptAt
+            );
+            if (updated == 0) {
+                log.warn("Outbox event {} lease '{}' was already reclaimed before failure finalization",
+                        event.getEventId(), claimToken);
+            }
+        });
     }
 
     private long safeCount(OutboxStatus status) {

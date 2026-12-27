@@ -100,24 +100,21 @@ public class SecurityConfig {
     @Bean
     public UserDetailsService adminUserDetailsService(
             PasswordEncoder passwordEncoder,
-            Environment environment,
             @Value("${shiprule.admin.username:admin}") String adminUsername,
             @Value("${shiprule.admin.password:}") String adminPassword
     ) {
         if (adminUsername == null || adminUsername.isBlank() || adminUsername.length() > 255) {
             throw new IllegalStateException("SHIPRULE_ADMIN_USERNAME must be non-blank and at most 255 characters.");
         }
-        boolean prodActive = Arrays.asList(environment.getActiveProfiles()).contains("prod");
-        if (prodActive && (adminPassword == null || adminPassword.isBlank())) {
-            throw new IllegalStateException("SHIPRULE_ADMIN_PASSWORD is required when the 'prod' profile is active.");
+        if (adminPassword == null || adminPassword.isBlank()) {
+            throw new IllegalStateException(
+                    "SHIPRULE_ADMIN_PASSWORD is required whenever SecurityConfig is active."
+            );
         }
-        String effectivePassword = (adminPassword == null || adminPassword.isBlank())
-                ? "non-prod-test-only-disabled"
-                : adminPassword;
 
         UserDetails admin = User.builder()
                 .username(adminUsername.trim())
-                .password(passwordEncoder.encode(effectivePassword))
+                .password(passwordEncoder.encode(adminPassword))
                 .roles("ADMIN")
                 .build();
         return new InMemoryUserDetailsManager(admin);

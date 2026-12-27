@@ -5,12 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shiprule.audit.AuditEvent;
 import com.shiprule.audit.AuditLog;
 import com.shiprule.audit.AuditLogRepository;
+import com.shiprule.audit.outbox.OutboxEvent;
 import com.shiprule.audit.outbox.OutboxPublisher;
+import com.shiprule.audit.outbox.OutboxRepository;
+import com.shiprule.audit.outbox.OutboxStatus;
 import com.shiprule.review.ManualReview;
 import com.shiprule.review.ManualReviewRepository;
 import com.shiprule.review.ReviewStatus;
 import com.shiprule.rules.RateRule;
 import com.shiprule.rules.RateRuleRepository;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -107,6 +111,12 @@ class ShipRuleEndToEndIT {
 
     @Autowired
     private OutboxPublisher outboxPublisher;
+
+    @Autowired
+    private OutboxRepository outboxRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private MockWebServiceClient soapClient;
 
@@ -428,5 +438,39 @@ class ShipRuleEndToEndIT {
                 assertThat(found).isTrue();
             });
         }
+    }
+
+    @Test
+    void staleOutboxClaimCannotOverwriteReclaimedLease() {
+        OutboxEvent event = new OutboxEvent();
+        event.setEventId(UUID.randomUUID());
+        event.setEventType("QUOTE_ISSUED");
+        event.setSchemaVersion(1);
+        event.setTopic("shiprule.audit.events");
+        event.setPartitionKey("lease-test");
+        event.setCorrelationId("it-lease-" + UUID.randomUUID());
+        event.setActor("it-verifier");
+        event.setAggregateId("lease-test");
+        event.setPayload(objectMapper.valueToTree(Map.of("leaseTest", true)));
+        event.setStatus(OutboxStatus.PROCESSING);
+        event.setClaimedAt(Instant.now());
+        event.setClaimedBy("active-worker-2");
+        event.setOccurredAt(Instant.now());
+        event.setCreatedAt(Instant.now());
+        OutboxEvent saved = outboxRepository.saveAndFlush(event);
+
+        Integer staleUpdateCount = transactionTemplate.execute(status ->
+                outboxRepository.markPublishedIfOwned(saved.getId(), "stale-worker-1", Instant.now())
+        );
+        assertThat(staleUpdateCount).isZero();
+        assertThat(outboxRepository.findById(saved.getId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PROCESSING);
+
+        Integer activeUpdateCount = transactionTemplate.execute(status ->
+                outboxRepository.markPublishedIfOwned(saved.getId(), "active-worker-2", Instant.now())
+        );
+        assertThat(activeUpdateCount).isEqualTo(1);
+        assertThat(outboxRepository.findById(saved.getId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PUBLISHED);
     }
 }

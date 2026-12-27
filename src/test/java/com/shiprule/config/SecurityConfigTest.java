@@ -35,7 +35,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = {RateQuoteController.class, ShipmentController.class, AdminRuleController.class})
+@WebMvcTest(
+        controllers = {RateQuoteController.class, ShipmentController.class, AdminRuleController.class},
+        properties = "shiprule.admin.password=test-only-admin-secret"
+)
 @Import({SecurityConfig.class, GlobalExceptionHandler.class, AdminModelAdvice.class})
 @ActiveProfiles("test")
 class SecurityConfigTest {
@@ -140,7 +143,7 @@ class SecurityConfigTest {
         prodEnv.setActiveProfiles("prod");
         SecurityConfig prodConfig = new SecurityConfig(prodEnv);
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                        prodConfig.adminUserDetailsService(prodConfig.passwordEncoder(), prodEnv, "admin", ""))
+                        prodConfig.adminUserDetailsService(prodConfig.passwordEncoder(), "admin", ""))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("SHIPRULE_ADMIN_PASSWORD");
     }

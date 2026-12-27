@@ -33,6 +33,10 @@ import org.testcontainers.utility.DockerImageName;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
@@ -182,10 +186,30 @@ class ProductionSecurityIT {
         assertThat(restTemplate.postForEntity("/ws", bearerXml(soapEnvelope, wrongScope), String.class).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
 
-        // 6. Actuator health is public with details hidden; metrics is protected
+        // 6. Token signed with an untrusted RSA key -> 401
+        RSAKey untrustedKey = new RSAKeyGenerator(2048).keyID("untrusted-key").generate();
+        String untrustedToken = signTokenWithKey(
+                untrustedKey, issuerUri, List.of("shiprule-engine"), "rates:read", Instant.now().plusSeconds(300)
+        );
+        assertThat(restTemplate.postForEntity("/api/v1/rates/quote", bearerJson(quoteJson, untrustedToken), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 7. Actuator health is public with details hidden; unauthenticated metrics redirects to /login
         ResponseEntity<String> health = restTemplate.getForEntity("/actuator/health", String.class);
         assertThat(health.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(health.getBody()).contains("\"status\":\"UP\"").doesNotContain("components");
+
+        HttpClient noRedirectClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        URI metricsUri = URI.create(restTemplate.getRootUri() + "/actuator/metrics");
+        HttpResponse<String> metricsResponse = noRedirectClient.send(
+                HttpRequest.newBuilder(metricsUri).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertThat(metricsResponse.statusCode()).isEqualTo(302);
+        assertThat(metricsResponse.headers().firstValue("Location")).isPresent()
+                .get().asString().endsWith("/login");
     }
 
     private HttpEntity<String> bearerJson(String body, String token) {
@@ -203,6 +227,10 @@ class ProductionSecurityIT {
     }
 
     private String signToken(String issuer, List<String> audiences, String scope, Instant expiresAt) throws Exception {
+        return signTokenWithKey(rsaKey, issuer, audiences, scope, expiresAt);
+    }
+
+    private String signTokenWithKey(RSAKey signingKey, String issuer, List<String> audiences, String scope, Instant expiresAt) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .subject("usps-integration-client")
                 .issuer(issuer)
@@ -212,11 +240,11 @@ class ProductionSecurityIT {
                 .expirationTime(Date.from(expiresAt))
                 .build();
         JWSHeader header = new JWSHeader.Builder(JWSAlgorithm.RS256)
-                .keyID(rsaKey.getKeyID())
+                .keyID(signingKey.getKeyID())
                 .type(JOSEObjectType.JWT)
                 .build();
         SignedJWT jwt = new SignedJWT(header, claims);
-        jwt.sign(new RSASSASigner(rsaKey.toPrivateKey()));
+        jwt.sign(new RSASSASigner(signingKey.toPrivateKey()));
         return jwt.serialize();
     }
 }
