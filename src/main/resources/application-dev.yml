@@ -1,0 +1,17 @@
+server:
+  address: 127.0.0.1
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+shiprule:
+  dev-mode: true
+  ai:
+    enabled: ${SHIPRULE_AI_ENABLED:true}
+
+logging:
+  level:
+    com.shiprule: INFO
+    org.springframework.ws: INFO

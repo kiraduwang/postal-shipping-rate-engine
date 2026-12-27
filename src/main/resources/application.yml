@@ -1,0 +1,108 @@
+spring:
+  application:
+    name: shiprule-engine
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/shiprule}
+    username: ${SPRING_DATASOURCE_USERNAME:shiprule}
+    password: ${SPRING_DATASOURCE_PASSWORD:shiprule}
+    hikari:
+      initialization-fail-timeout: 30000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    connect-retries: 10
+
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+
+  webservices:
+    path: /ws
+
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+      properties:
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        max.block.ms: 5000
+    consumer:
+      group-id: shiprule-audit-consumer
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: ShipRule Engine
+    version: 1.0.0
+    description: Dual REST/SOAP shipping rate rule engine with transactional outbox auditing and bounded Spring AI.
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+
+shiprule:
+  kafka:
+    audit-topic: ${SHIPRULE_AUDIT_TOPIC:shiprule.audit.events}
+    audit-dlt-topic: ${SHIPRULE_AUDIT_DLT_TOPIC:shiprule.audit.events.DLT}
+  outbox:
+    enabled: true
+    poll-delay-ms: 1000
+    batch-size: 50
+    max-retries: 5
+    send-timeout-seconds: 12
+    lease-seconds: 60
+  ai:
+    enabled: ${SHIPRULE_AI_ENABLED:false}
+    confidence-threshold: 0.85
+    openai:
+      api-key: ${OPENAI_API_KEY:}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      model: ${OPENAI_MODEL:gpt-4o-mini}
+      connect-timeout-seconds: 5
+      read-timeout-seconds: 15
+  admin:
+    username: ${SHIPRULE_ADMIN_USERNAME:admin}
+    password: ${SHIPRULE_ADMIN_PASSWORD:}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{correlationId:-none}] %logger{36} - %msg%n"

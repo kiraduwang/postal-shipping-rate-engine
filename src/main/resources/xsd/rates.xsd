@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="http://shiprule.com/ws/rates"
+           targetNamespace="http://shiprule.com/ws/rates"
+           elementFormDefault="qualified">
+
+    <xs:simpleType name="ZipCodeType">
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[0-9]{5}(-[0-9]{4})?"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="ServiceCodeType">
+        <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="64"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:element name="GetRateQuoteRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="serviceCode" type="tns:ServiceCodeType"/>
+                <xs:element name="weightOz" type="xs:int"/>
+                <xs:element name="originZip" type="tns:ZipCodeType"/>
+                <xs:element name="destinationZip" type="tns:ZipCodeType"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="GetRateQuoteResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="quoteId" type="xs:string"/>
+                <xs:element name="serviceCode" type="xs:string"/>
+                <xs:element name="weightOz" type="xs:int"/>
+                <xs:element name="postalZone" type="xs:int"/>
+                <xs:element name="baseRateCents" type="xs:long"/>
+                <xs:element name="weightChargeCents" type="xs:long"/>
+                <xs:element name="zoneSurchargeCents" type="xs:long"/>
+                <xs:element name="totalCents" type="xs:long"/>
+                <xs:element name="currency" type="xs:string"/>
+                <xs:element name="ruleVersion" type="xs:long"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+</xs:schema>

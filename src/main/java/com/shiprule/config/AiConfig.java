@@ -1,0 +1,81 @@
+package com.shiprule.config;
+
+import com.shiprule.shipment.OpenAiShipmentNormalizer;
+import com.shiprule.shipment.ShipmentNormalizer;
+import com.shiprule.shipment.UnavailableShipmentNormalizer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.retry.support.RetryTemplate;
+import org.springframework.web.client.RestClient;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+
+@Configuration
+public class AiConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(AiConfig.class);
+
+    @Bean
+    public ShipmentNormalizer shipmentNormalizer(
+            @Value("${shiprule.ai.enabled:false}") boolean aiEnabled,
+            @Value("${shiprule.ai.openai.api-key:}") String apiKey,
+            @Value("${shiprule.ai.openai.base-url:https://api.openai.com}") String baseUrl,
+            @Value("${shiprule.ai.openai.model:gpt-4o-mini}") String model,
+            @Value("${shiprule.ai.openai.connect-timeout-seconds:5}") long connectTimeoutSeconds,
+            @Value("${shiprule.ai.openai.read-timeout-seconds:15}") long readTimeoutSeconds
+    ) {
+        if (!aiEnabled) {
+            log.info("AI shipment normalization is disabled (shiprule.ai.enabled=false); requests will route to manual review.");
+            return new UnavailableShipmentNormalizer("AI shipment normalization is disabled by configuration.");
+        }
+        if (apiKey == null || apiKey.isBlank()) {
+            log.info("OPENAI_API_KEY is not configured; shipment normalization will route to manual review.");
+            return new UnavailableShipmentNormalizer("AI provider credentials are not configured.");
+        }
+
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+
+        RestClient.Builder restClientBuilder = RestClient.builder()
+                .requestFactory(requestFactory);
+
+        OpenAiApi openAiApi = OpenAiApi.builder()
+                .baseUrl(baseUrl)
+                .apiKey(apiKey)
+                .restClientBuilder(restClientBuilder)
+                .build();
+
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .model(model)
+                .temperature(0.0)
+                .build();
+
+        // Disable Spring AI's default multi-minute retry template so failures route quickly to manual review.
+        RetryTemplate noRetryTemplate = RetryTemplate.builder()
+                .maxAttempts(1)
+                .build();
+
+        OpenAiChatModel chatModel = OpenAiChatModel.builder()
+                .openAiApi(openAiApi)
+                .defaultOptions(options)
+                .retryTemplate(noRetryTemplate)
+                .build();
+
+        ChatClient chatClient = ChatClient.builder(chatModel).build();
+        log.info("Configured OpenAI shipment normalizer with model '{}' (maxAttempts=1, readTimeout={}s).",
+                model, readTimeoutSeconds);
+        return new OpenAiShipmentNormalizer(chatClient);
+    }
+}

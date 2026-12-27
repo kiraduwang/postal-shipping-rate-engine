@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/navigation :: head('Audit Log')}"></head>
+<body>
+<div th:replace="~{fragments/navigation :: navbar('audit')}"></div>
+
+<main class="container pb-5">
+    <header class="mb-4">
+        <h1 class="h3 mb-1">Audit Log</h1>
+        <p class="text-secondary mb-0">
+            Idempotent Kafka-consumed audit records persisted to PostgreSQL JSONB with correlation IDs, actors, and historical pricing snapshots.
+        </p>
+    </header>
+
+    <form th:action="@{/admin/audit}" method="get" class="row g-2 align-items-end mb-4 bg-white p-3 rounded border shadow-sm">
+        <div class="col-md-4">
+            <label for="eventTypeFilter" class="form-label small fw-semibold">Event Type</label>
+            <select id="eventTypeFilter" name="eventType" class="form-select form-select-sm">
+                <option value="" th:selected="${selectedEventType == ''}">All Event Types</option>
+                <option th:each="type : ${eventTypes}" th:value="${type.name()}" th:text="${type.name()}"
+                        th:selected="${selectedEventType == type.name()}"></option>
+            </select>
+        </div>
+        <div class="col-md-5">
+            <label for="correlationIdFilter" class="form-label small fw-semibold">Correlation ID</label>
+            <input id="correlationIdFilter" type="text" name="correlationId" class="form-control form-control-sm"
+                   th:value="${correlationIdFilter}" placeholder="Exact X-Correlation-Id">
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+            <a th:href="@{/admin/audit}" class="btn btn-outline-secondary btn-sm">Clear</a>
+        </div>
+    </form>
+
+    <div th:if="${auditPage.empty}" class="alert alert-info" role="status">
+        No audit events match the current filter.
+    </div>
+
+    <div th:unless="${auditPage.empty}" class="table-responsive bg-white rounded shadow-sm border">
+        <table class="table table-hover align-middle mb-0">
+            <caption class="visually-hidden">Paginated audit trail records</caption>
+            <thead class="table-light">
+            <tr>
+                <th scope="col">Occurred At</th>
+                <th scope="col">Event Type</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Aggregate ID</th>
+                <th scope="col">Correlation ID</th>
+                <th scope="col">Payload (JSONB)</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="entry : ${auditPage.content}">
+                <td class="small text-nowrap" th:text="${entry.occurredAt}">2026-01-01T00:00:00Z</td>
+                <td><span class="badge text-bg-dark mono-code" th:text="${entry.eventType}">QUOTE_ISSUED</span></td>
+                <td class="small" th:text="${entry.actor}">dev-operator</td>
+                <td class="mono-code small" th:text="${entry.aggregateId}">agg</td>
+                <td class="mono-code small" th:text="${entry.correlationId}">corr</td>
+                <td>
+                    <pre class="payload-pre bg-light p-2 rounded border mono-code" th:text="${entry.payload.toPrettyString()}"></pre>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <nav th:if="${auditPage.totalPages > 1}" class="mt-3" aria-label="Audit log pagination">
+        <ul class="pagination pagination-sm">
+            <li class="page-item" th:classappend="${auditPage.first} ? 'disabled'">
+                <a class="page-link" th:href="@{/admin/audit(eventType=${selectedEventType}, correlationId=${correlationIdFilter}, page=${auditPage.number - 1})}">Previous</a>
+            </li>
+            <li class="page-item disabled">
+                <span class="page-link" th:text="'Page ' + (${auditPage.number} + 1) + ' of ' + ${auditPage.totalPages}">Page 1</span>
+            </li>
+            <li class="page-item" th:classappend="${auditPage.last} ? 'disabled'">
+                <a class="page-link" th:href="@{/admin/audit(eventType=${selectedEventType}, correlationId=${correlationIdFilter}, page=${auditPage.number + 1})}">Next</a>
+            </li>
+        </ul>
+    </nav>
+</main>
+</body>
+</html>

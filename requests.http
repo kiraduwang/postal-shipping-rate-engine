@@ -1,0 +1,55 @@
+### Calculate Shipping Quote (REST - Boston 02108 to Los Angeles 90001, Zone 8)
+POST http://127.0.0.1:8080/api/v1/rates/quote
+Content-Type: application/json
+X-Correlation-Id: demo-rest-001
+
+{
+  "serviceCode": "GROUND_ADVANTAGE",
+  "weightOz": 16,
+  "originZip": "02108",
+  "destinationZip": "90001"
+}
+
+### Calculate Shipping Quote (Inactive Service -> 422 ProblemDetail)
+POST http://127.0.0.1:8080/api/v1/rates/quote
+Content-Type: application/json
+
+{
+  "serviceCode": "FIRST_CLASS_PACKAGE_LEGACY",
+  "weightOz": 8,
+  "originZip": "10001",
+  "destinationZip": "90001"
+}
+
+### Calculate Shipping Quote (Legacy SOAP - Identical Domain Logic)
+POST http://127.0.0.1:8080/ws
+Content-Type: text/xml; charset=utf-8
+X-Correlation-Id: demo-soap-001
+
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:rates="http://shiprule.com/ws/rates">
+   <soapenv:Header/>
+   <soapenv:Body>
+      <rates:GetRateQuoteRequest>
+         <rates:serviceCode>GROUND_ADVANTAGE</rates:serviceCode>
+         <rates:weightOz>16</rates:weightOz>
+         <rates:originZip>02108</rates:originZip>
+         <rates:destinationZip>90001</rates:destinationZip>
+      </rates:GetRateQuoteRequest>
+   </soapenv:Body>
+</soapenv:Envelope>
+
+### Fetch Auto-Generated SOAP WSDL
+GET http://127.0.0.1:8080/ws/rates.wsdl
+
+### Normalize Shipment Text (Bounded Spring AI -> 202 Manual Review when no API key)
+POST http://127.0.0.1:8080/api/v1/shipments/normalize
+Content-Type: application/json
+X-Correlation-Id: demo-ai-001
+
+{
+  "rawText": "Ship to Jane Doe, 123 Oak St Apt 4B, Boston MA 02108 - 2 cotton t-shirts gift"
+}
+
+### Actuator Health Check
+GET http://127.0.0.1:8080/actuator/health

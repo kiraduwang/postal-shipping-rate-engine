@@ -1,0 +1,21 @@
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OAUTH2_ISSUER_URI}
+          audiences: ${OAUTH2_AUDIENCE:shiprule-engine}
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    enabled: ${SHIPRULE_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${SHIPRULE_DOCS_ENABLED:false}
+
+shiprule:
+  dev-mode: false
