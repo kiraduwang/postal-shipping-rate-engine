@@ -64,9 +64,9 @@ Captured directly from a real local 2-command boot (`docker compose up -d --wait
 
 ---
 
-## For USPS IT / Software Programmer Reviewers (30-Second Code Map)
+## 30-Second Code Map
 
-If you are reviewing this repository for a **USPS Software Programmer (IT-19 / IT-21)** or enterprise Java backend role, here is where to look first:
+Quick guide to where each core capability lives in the codebase:
 
 | Enterprise Capability | Exact Code Location | Why It Matters |
 |---|---|---|
