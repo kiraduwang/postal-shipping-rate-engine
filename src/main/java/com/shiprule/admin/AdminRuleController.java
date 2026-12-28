@@ -26,8 +26,16 @@ public class AdminRuleController {
 
     @GetMapping
     public String showRules(Model model) {
+        var rules = rateRuleService.listAll();
+        long activeCount = rules.stream().filter(r -> r.isActive()).count();
+        long inactiveCount = rules.size() - activeCount;
+        long airEligibleCount = rules.stream().filter(r -> r.isActive() && r.isRequiresAirEligibility()).count();
+
         model.addAttribute("activeNav", "rules");
-        model.addAttribute("rules", rateRuleService.listAll());
+        model.addAttribute("rules", rules);
+        model.addAttribute("activeRuleCount", activeCount);
+        model.addAttribute("inactiveRuleCount", inactiveCount);
+        model.addAttribute("airEligibleRuleCount", airEligibleCount);
         return "admin/rules";
     }
 

@@ -9,6 +9,7 @@ public record RateSnapshot(
         int perZoneCents,
         int maxWeightOz,
         boolean active,
+        boolean requiresAirEligibility,
         long version
 ) {
 }

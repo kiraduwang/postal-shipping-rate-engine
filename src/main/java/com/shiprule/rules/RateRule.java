@@ -39,6 +39,9 @@ public class RateRule {
     @Column(name = "active", nullable = false)
     private boolean active;
 
+    @Column(name = "requires_air_eligibility", nullable = false)
+    private boolean requiresAirEligibility = true;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -108,6 +111,14 @@ public class RateRule {
 
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    public boolean isRequiresAirEligibility() {
+        return requiresAirEligibility;
+    }
+
+    public void setRequiresAirEligibility(boolean requiresAirEligibility) {
+        this.requiresAirEligibility = requiresAirEligibility;
     }
 
     public Long getVersion() {

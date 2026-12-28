@@ -71,8 +71,8 @@ management:
 info:
   app:
     name: ShipRule Engine
-    version: 1.0.0
-    description: Dual REST/SOAP shipping rate rule engine with transactional outbox auditing and bounded Spring AI.
+    version: 1.1.0
+    description: Dual REST/SOAP shipping rate rule engine with Smart Counter policy workbench, transactional outbox auditing, and bounded Spring AI.
 
 springdoc:
   swagger-ui:
@@ -102,6 +102,9 @@ shiprule:
   admin:
     username: ${SHIPRULE_ADMIN_USERNAME:admin}
     password: ${SHIPRULE_ADMIN_PASSWORD:}
+  clerk:
+    username: ${SHIPRULE_CLERK_USERNAME:}
+    password: ${SHIPRULE_CLERK_PASSWORD:}
 
 logging:
   pattern:

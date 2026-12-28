@@ -2,6 +2,10 @@ package com.shiprule.config;
 
 import com.shiprule.admin.AdminModelAdvice;
 import com.shiprule.admin.AdminRuleController;
+import com.shiprule.clerk.ClerkController;
+import com.shiprule.clerk.ClerkIntakeService;
+import com.shiprule.clerk.ClerkQuoteService;
+import com.shiprule.clerk.ClerkSessionPreviewStore;
 import com.shiprule.error.GlobalExceptionHandler;
 import com.shiprule.pricing.PricingService;
 import com.shiprule.pricing.QuoteResponse;
@@ -36,10 +40,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
-        controllers = {RateQuoteController.class, ShipmentController.class, AdminRuleController.class},
-        properties = "shiprule.admin.password=test-only-admin-secret"
+        controllers = {
+                RateQuoteController.class,
+                ShipmentController.class,
+                AdminRuleController.class,
+                ClerkController.class
+        },
+        properties = {
+                "shiprule.admin.password=test-only-admin-secret",
+                "shiprule.clerk.username=clerk",
+                "shiprule.clerk.password=test-only-clerk-secret"
+        }
 )
-@Import({SecurityConfig.class, GlobalExceptionHandler.class, AdminModelAdvice.class})
+@Import({SecurityConfig.class, GlobalExceptionHandler.class, BrowserModelAdvice.class, AdminModelAdvice.class})
 @ActiveProfiles("test")
 class SecurityConfigTest {
 
@@ -60,6 +73,15 @@ class SecurityConfigTest {
 
     @MockitoBean
     private ManualReviewService manualReviewService;
+
+    @MockitoBean
+    private ClerkIntakeService clerkIntakeService;
+
+    @MockitoBean
+    private ClerkQuoteService clerkQuoteService;
+
+    @MockitoBean
+    private ClerkSessionPreviewStore clerkSessionPreviewStore;
 
     @Test
     void rejectsUnauthenticatedRateQuoteAndSoapRequests() throws Exception {
@@ -103,7 +125,13 @@ class SecurityConfigTest {
         saved.setVersion(1L);
         when(rateRuleService.updateRule(eq(1L), any())).thenReturn(saved);
 
-        mockMvc.perform(get("/admin/rules").with(user("operator").roles("USER")))
+        mockMvc.perform(get("/admin/rules").with(user("clerk").roles("CLERK")))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/clerk").with(user("clerk").roles("CLERK")))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/clerk/analyze").with(user("clerk").roles("CLERK")))
                 .andExpect(status().isForbidden());
 
         // Missing CSRF token must be rejected even for ROLE_ADMIN
@@ -132,7 +160,7 @@ class SecurityConfigTest {
     }
 
     @Test
-    void rejectsConflictingDevAndProdProfilesAndMissingProdAdminPassword() {
+    void rejectsConflictingProfilesMissingAdminPasswordAndPartialClerkCredentials() {
         org.springframework.mock.env.MockEnvironment conflictingEnv = new org.springframework.mock.env.MockEnvironment();
         conflictingEnv.setActiveProfiles("dev", "prod");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> new SecurityConfig(conflictingEnv))
@@ -143,8 +171,13 @@ class SecurityConfigTest {
         prodEnv.setActiveProfiles("prod");
         SecurityConfig prodConfig = new SecurityConfig(prodEnv);
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                        prodConfig.adminUserDetailsService(prodConfig.passwordEncoder(), "admin", ""))
+                        prodConfig.adminUserDetailsService(prodConfig.passwordEncoder(), "admin", "", "", ""))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("SHIPRULE_ADMIN_PASSWORD");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        prodConfig.adminUserDetailsService(prodConfig.passwordEncoder(), "admin", "secret", "clerk", ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SHIPRULE_CLERK_USERNAME");
     }
 }

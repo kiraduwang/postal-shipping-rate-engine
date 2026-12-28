@@ -5,6 +5,9 @@ import com.shiprule.audit.AuditEventType;
 import com.shiprule.error.DomainException;
 import com.shiprule.error.ErrorCode;
 import com.shiprule.observability.ShipRuleMetrics;
+import com.shiprule.policy.PolicyScreener;
+import com.shiprule.policy.PolicyScreeningResult;
+import com.shiprule.policy.ServiceEligibilityEvaluator;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +16,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -21,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,11 +47,13 @@ class PricingServiceTest {
     void setUp() {
         PostalZoneService postalZoneService = new PostalZoneService(postalZoneJdbcRepository);
         RateCalculator rateCalculator = new RateCalculator();
+        ServiceEligibilityEvaluator eligibilityEvaluator = new ServiceEligibilityEvaluator();
         ShipRuleMetrics metrics = new ShipRuleMetrics(new SimpleMeterRegistry());
         pricingService = new PricingService(
                 rateLookupJdbcRepository,
                 postalZoneService,
                 rateCalculator,
+                eligibilityEvaluator,
                 auditEventPublisher,
                 metrics
         );
@@ -56,7 +63,7 @@ class PricingServiceTest {
     void calculatesItemizedQuotePreservingLeadingZeroZipAndEmitsAuditSnapshot() {
         RateSnapshot rule = new RateSnapshot(
                 1L, "GROUND_ADVANTAGE", "Ground Advantage",
-                500, 25, 50, 1120, true, 3L
+                500, 25, 50, 1120, true, false, 3L
         );
         when(rateLookupJdbcRepository.findByServiceCode("GROUND_ADVANTAGE")).thenReturn(Optional.of(rule));
         when(postalZoneJdbcRepository.findZone("021", "900")).thenReturn(Optional.of(8));
@@ -98,7 +105,7 @@ class PricingServiceTest {
     void appliesZeroZoneSurchargeForZoneOne() {
         RateSnapshot rule = new RateSnapshot(
                 1L, "PRIORITY_MAIL", "Priority Mail",
-                950, 45, 110, 1120, true, 1L
+                950, 45, 110, 1120, true, true, 1L
         );
         when(rateLookupJdbcRepository.findByServiceCode("PRIORITY_MAIL")).thenReturn(Optional.of(rule));
         when(postalZoneJdbcRepository.findZone("100", "100")).thenReturn(Optional.of(1));
@@ -129,7 +136,7 @@ class PricingServiceTest {
     void rejectsInactiveServiceWithServiceInactive() {
         RateSnapshot inactive = new RateSnapshot(
                 4L, "FIRST_CLASS_PACKAGE_LEGACY", "Retired",
-                450, 20, 40, 256, false, 0L
+                450, 20, 40, 256, false, true, 0L
         );
         when(rateLookupJdbcRepository.findByServiceCode("FIRST_CLASS_PACKAGE_LEGACY"))
                 .thenReturn(Optional.of(inactive));
@@ -147,7 +154,7 @@ class PricingServiceTest {
     void rejectsOverweightPackageWithWeightLimitExceeded() {
         RateSnapshot rule = new RateSnapshot(
                 1L, "GROUND_ADVANTAGE", "Ground Advantage",
-                500, 25, 50, 70, true, 0L
+                500, 25, 50, 70, true, false, 0L
         );
         when(rateLookupJdbcRepository.findByServiceCode("GROUND_ADVANTAGE")).thenReturn(Optional.of(rule));
 
@@ -162,7 +169,7 @@ class PricingServiceTest {
     void rejectsUncoveredRouteWithUnsupportedRoute() {
         RateSnapshot rule = new RateSnapshot(
                 1L, "GROUND_ADVANTAGE", "Ground Advantage",
-                500, 25, 50, 1120, true, 0L
+                500, 25, 50, 1120, true, false, 0L
         );
         when(rateLookupJdbcRepository.findByServiceCode("GROUND_ADVANTAGE")).thenReturn(Optional.of(rule));
         when(postalZoneJdbcRepository.findZone("995", "968")).thenReturn(Optional.empty());
@@ -172,5 +179,43 @@ class PricingServiceTest {
                 .isInstanceOf(DomainException.class)
                 .extracting(ex -> ((DomainException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.UNSUPPORTED_ROUTE);
+    }
+
+    @Test
+    void comparesAllActiveRatesWithSingleLookupsIsolatesOverweightAndEmitsZeroAuditEvents() {
+        when(postalZoneJdbcRepository.findZone("021", "900")).thenReturn(Optional.of(8));
+        when(rateLookupJdbcRepository.findAllActive()).thenReturn(List.of(
+                new RateSnapshot(1L, "GROUND_ADVANTAGE", "Ground Advantage", 500, 25, 50, 1120, true, false, 0L),
+                new RateSnapshot(2L, "PRIORITY_MAIL", "Priority Mail", 950, 45, 110, 1120, true, true, 0L),
+                new RateSnapshot(3L, "PRIORITY_MAIL_EXPRESS", "Priority Mail Express", 2850, 95, 225, 16, true, true, 0L)
+        ));
+
+        PolicyScreeningResult lithiumScreening = new PolicyScreener().screen("spare lithium-ion battery", "");
+        RateComparisonResult result = pricingService.compareRates("02108", "90001", 32, lithiumScreening);
+
+        assertThat(result.postalZone()).isEqualTo(8);
+        assertThat(result.options()).hasSize(3);
+
+        // Ground Advantage: 500 + 32*25 (800) + 7*50 (350) = 1650, CONFIRMATION_REQUIRED
+        RateComparisonOption ground = result.options().get(0);
+        assertThat(ground.serviceCode()).isEqualTo("GROUND_ADVANTAGE");
+        assertThat(ground.status()).isEqualTo(EligibilityStatus.CONFIRMATION_REQUIRED);
+        assertThat(ground.breakdown().totalCents()).isEqualTo(1650L);
+
+        // Priority Mail: 950 + 32*45 (1440) + 7*110 (770) = 3160, RESTRICTED
+        RateComparisonOption priority = result.options().get(1);
+        assertThat(priority.serviceCode()).isEqualTo("PRIORITY_MAIL");
+        assertThat(priority.status()).isEqualTo(EligibilityStatus.RESTRICTED);
+        assertThat(priority.breakdown().totalCents()).isEqualTo(3160L);
+
+        // Priority Mail Express: overweight (32 > 16), INELIGIBLE with null breakdown
+        RateComparisonOption express = result.options().get(2);
+        assertThat(express.serviceCode()).isEqualTo("PRIORITY_MAIL_EXPRESS");
+        assertThat(express.status()).isEqualTo(EligibilityStatus.INELIGIBLE);
+        assertThat(express.breakdown()).isNull();
+
+        verify(postalZoneJdbcRepository, times(1)).findZone("021", "900");
+        verify(rateLookupJdbcRepository, times(1)).findAllActive();
+        verify(auditEventPublisher, never()).enqueue(any(), any(), any());
     }
 }

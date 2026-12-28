@@ -19,9 +19,26 @@ public class RateLookupJdbcRepository {
                    per_zone_cents,
                    max_weight_oz,
                    active,
+                   requires_air_eligibility,
                    version
             FROM rate_rules
             WHERE service_code = ?
+            """;
+
+    private static final String FIND_ALL_ACTIVE_SQL = """
+            SELECT id,
+                   service_code,
+                   display_name,
+                   base_rate_cents,
+                   per_ounce_cents,
+                   per_zone_cents,
+                   max_weight_oz,
+                   active,
+                   requires_air_eligibility,
+                   version
+            FROM rate_rules
+            WHERE active = TRUE
+            ORDER BY service_code ASC
             """;
 
     private static final RowMapper<RateSnapshot> ROW_MAPPER = (rs, rowNum) -> new RateSnapshot(
@@ -33,6 +50,7 @@ public class RateLookupJdbcRepository {
             rs.getInt("per_zone_cents"),
             rs.getInt("max_weight_oz"),
             rs.getBoolean("active"),
+            rs.getBoolean("requires_air_eligibility"),
             rs.getLong("version")
     );
 
@@ -45,5 +63,9 @@ public class RateLookupJdbcRepository {
     public Optional<RateSnapshot> findByServiceCode(String serviceCode) {
         List<RateSnapshot> rows = jdbcTemplate.query(FIND_BY_SERVICE_CODE_SQL, ROW_MAPPER, serviceCode);
         return rows.stream().findFirst();
+    }
+
+    public List<RateSnapshot> findAllActive() {
+        return jdbcTemplate.query(FIND_ALL_ACTIVE_SQL, ROW_MAPPER);
     }
 }

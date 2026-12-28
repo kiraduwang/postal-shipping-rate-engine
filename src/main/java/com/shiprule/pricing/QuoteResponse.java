@@ -1,5 +1,6 @@
 package com.shiprule.pricing;
 
+import java.io.Serializable;
 import java.util.UUID;
 
 public record QuoteResponse(
@@ -13,5 +14,5 @@ public record QuoteResponse(
         long totalCents,
         String currency,
         long ruleVersion
-) {
+) implements Serializable {
 }

@@ -4,7 +4,22 @@
 
 **ShipRule Engine** is a production-style Java 21 / Spring Boot 3.5 modular monolith built to demonstrate enterprise logistics backend patterns: dual **REST + legacy SOAP** interfaces over one shared pricing core, **PostgreSQL 16 + Flyway** with both **Spring Data JPA** and explicit parameterized **`JdbcTemplate`**, a **three-stage PostgreSQL transactional outbox** publishing to **Apache Kafka (KRaft mode)** with an **idempotent audit consumer + dead-letter topic**, an accessible **Thymeleaf Admin Operations Console**, **OAuth2 JWT + session/CSRF** security, and **bounded Spring AI** with deterministic syntax/completeness validation and human-in-the-loop fallback.
 
-> **Disclaimer:** Seeded shipping rates and ZIP3 postal zone pairs are **illustrative USPS-inspired demonstration data** and do not represent official USPS postage tables or authoritative USPS address deliverability verification.
+> **Disclaimer:** Seeded shipping rates, ZIP3 postal zone pairs, and keyword hazard rules are **illustrative USPS-inspired demonstration data** and do not represent official USPS postage tables, Publication 52 mailability certification, or authoritative CASS/DPV address deliverability verification.
+
+---
+
+## For USPS IT / Software Programmer Reviewers (30-Second Map)
+
+If you are reviewing this repository for a **USPS Software Programmer / IT-19 / IT-21** role, here is where to look first:
+
+| What to Inspect | Exact Location | Why It Matters |
+|---|---|---|
+| **Shared REST + Legacy SOAP Core** | `com.shiprule.pricing.PricingService`, `RateQuoteController`, `RateQuoteEndpoint`, `xsd/rates.xsd` | Shows how legacy XML/SOAP and modern REST v1 share one exact pricing engine and validation contract without code duplication or drift. |
+| **Smart Counter + Deterministic HAZMAT Policy** | `com.shiprule.policy.PolicyScreener`, `com.shiprule.clerk.*`, `templates/clerk/index.html` | Shows bounded AI extracting messy text while **pure Java rules** enforce air-eligibility restrictions (`requires_air_eligibility` in PostgreSQL), surface confirmation, and human review fallback. |
+| **Dual Persistence (`JdbcTemplate` + JPA `@Version`)** | `RateLookupJdbcRepository`, `PostalZoneJdbcRepository`, `RateRuleService`, `db/migration/V1..V4` | Explicit parameterized SQL for read-only rate lookups; JPA `@Version` optimistic locking for live operator edits; Flyway as sole schema owner (`ddl-auto: validate`). |
+| **Durable Idempotent Kafka Auditing** | `OutboxPublisher`, `OutboxRepository`, `AuditEventConsumer`, `KafkaConfig` | Three-stage PostgreSQL transactional outbox (never holds DB locks across Kafka network I/O) + `ON CONFLICT (event_id) DO NOTHING` consumer + Dead-Letter Topic (`shiprule.audit.events.DLT`). |
+| **Multi-Servlet Defense-in-Depth Security** | `SecurityConfig`, `DevSecurityConfig`, `ProductionSecurityIT` | Stateless RS256 OAuth2 JWT + scopes on both `/api/**` and `/ws/**` (no SOAP bypass) + session login, `ROLE_CLERK` / `ROLE_ADMIN` separation, and CSRF on browser forms. |
+| **Zero-Framework Material 3 UI** | `static/css/shiprule.css`, `templates/clerk/index.html`, `templates/admin/*.html` | Clean, offline-capable Material Design 3 server-rendered HTML/CSS with zero JS frameworks, zero third-party CDNs, WCAG AA+ contrast, and automatic `th:text` XSS escaping. |
 
 ---
 
@@ -31,6 +46,34 @@ flowchart LR
     KAFKA --> CONS["AuditEventConsumer<br/>(Idempotent ON CONFLICT + DLT)"]
     CONS --> PG
 ```
+
+---
+
+## Live Proof Run (Screenshots)
+
+Captured directly from a local 2-command boot (`docker compose up -d --wait` + `mvn spring-boot:run -Dspring-boot.run.profiles=dev`) against live PostgreSQL 16 and Apache Kafka (KRaft):
+
+### 1. Smart Counter (`/clerk`) — Bounded AI Fallback, HAZMAT Screening & Side-by-Side Live Rates
+*Boston `02108` -> Los Angeles `90001` (Zone 8, 32 oz) with a spare lithium-ion battery: deterministic policy blocks both air-eligible Priority services (`RESTRICTED`) and requires clerk surface-handling confirmation on Ground Advantage (`$16.50`), with zero unsolicited DB/audit writes during preview.*
+
+![Smart Counter Lithium Policy and Rate Comparison](docs/screenshots/clerk-lithium-policy.png)
+
+### 2. Issued Official Quote Receipt (`/clerk`)
+*Server-side issuance re-screens hazards, verifies previewed rule version/zone/total parity, consumes the single-use preview token, and emits an auditable receipt with a traceable `X-Correlation-Id`.*
+
+![Issued ShipRule Quote Receipt](docs/screenshots/clerk-quote-receipt.png)
+
+### 3. Manual Review Queue (`/admin/reviews`)
+*Ambiguous or operator-escalated shipments are queued with structured evidence and optimistic locking (`v0`) for supervisor approval or rejection.*
+
+![Manual Review Queue](docs/screenshots/admin-reviews.png)
+
+### 4. Live Rate Rules Console (`/admin/rules`) & Kafka Audit Log (`/admin/audit`)
+*Live zero-redeploy rate editing with `@Version` concurrency checks, paired with Kafka-consumed PostgreSQL JSONB audit trails storing PII-redacted review hashes (`payloadSha256`) and full historical pricing snapshots.*
+
+| Live Rate Rules Console | Kafka-Consumed JSONB Audit Trail |
+|---|---|
+| ![Rate Rules Console](docs/screenshots/admin-rules.png) | ![Kafka Audit Log](docs/screenshots/admin-audit.png) |
 
 ---
 
@@ -67,6 +110,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
 Once started (bound to `127.0.0.1:8080` in `dev` profile):
+* **Smart Counter Workbench (Bounded AI + HAZMAT Screening + Live Rate Comparison):** `http://127.0.0.1:8080/clerk`
 * **Admin Operations Console:** `http://127.0.0.1:8080/admin/rules` (also `/admin/reviews` and `/admin/audit`)
 * **Swagger / OpenAPI UI:** `http://127.0.0.1:8080/swagger-ui.html`
 * **Auto-Generated SOAP WSDL:** `http://127.0.0.1:8080/ws/rates.wsdl`
@@ -169,6 +213,7 @@ When running with `--spring.profiles.active=prod`:
 * Set `OAUTH2_ISSUER_URI` (and optional `OAUTH2_AUDIENCE`, default `shiprule-engine`) for JWT validation on `/api/**` and `/ws/**`.
   * `/api/v1/rates/**` and `/ws/**` require `SCOPE_rates:read`.
   * `/api/v1/shipments/**` requires `SCOPE_shipments:write`.
-* Set `SHIPRULE_ADMIN_USERNAME` and `SHIPRULE_ADMIN_PASSWORD` (startup fails fast if blank in `prod`) for session-authenticated `ROLE_ADMIN` access to `/admin/**`, `/actuator/info`, and `/actuator/metrics`.
+* Set `SHIPRULE_ADMIN_USERNAME` and `SHIPRULE_ADMIN_PASSWORD` (startup fails fast if blank in `prod`) for session-authenticated `ROLE_ADMIN` access to `/clerk`, `/admin/**`, `/actuator/info`, and `/actuator/metrics`.
+* *(Optional)* Set both `SHIPRULE_CLERK_USERNAME` and `SHIPRULE_CLERK_PASSWORD` to provision a `ROLE_CLERK` account scoped exclusively to `/clerk` (blocked from `/admin/**`).
 * `/actuator/health` remains publicly reachable with details hidden (`show-details: never`) for liveness/readiness probes.
 * Never activate `dev` and `prod` simultaneously (`SecurityConfig` fails startup immediately if both are active).

@@ -53,7 +53,9 @@ import static org.assertj.core.api.Assertions.assertThat;
         properties = {
                 "shiprule.outbox.enabled=false",
                 "shiprule.admin.username=prod-admin",
-                "shiprule.admin.password=ProdTestSecret!2026"
+                "shiprule.admin.password=ProdTestSecret!2026",
+                "shiprule.clerk.username=prod-clerk",
+                "shiprule.clerk.password=ClerkTestSecret!2026"
         }
 )
 @ActiveProfiles("prod")
@@ -210,6 +212,23 @@ class ProductionSecurityIT {
         assertThat(metricsResponse.statusCode()).isEqualTo(302);
         assertThat(metricsResponse.headers().firstValue("Location")).isPresent()
                 .get().asString().endsWith("/login");
+
+        // 8. Anonymous GET /clerk redirects to /login in production; GET /css/shiprule.css is permitted, POST /css is denied
+        URI clerkUri = URI.create(restTemplate.getRootUri() + "/clerk");
+        HttpResponse<String> anonClerkResponse = noRedirectClient.send(
+                HttpRequest.newBuilder(clerkUri).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertThat(anonClerkResponse.statusCode()).isEqualTo(302);
+        assertThat(anonClerkResponse.headers().firstValue("Location")).isPresent()
+                .get().asString().endsWith("/login");
+
+        ResponseEntity<String> cssResponse = restTemplate.getForEntity("/css/shiprule.css", String.class);
+        assertThat(cssResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(cssResponse.getBody()).contains("--primary:");
+
+        ResponseEntity<String> cssPostResponse = restTemplate.postForEntity("/css/shiprule.css", "", String.class);
+        assertThat(cssPostResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     private HttpEntity<String> bearerJson(String body, String token) {

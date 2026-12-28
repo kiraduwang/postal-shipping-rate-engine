@@ -4,76 +4,82 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="${pageTitle} + ' | ShipRule Engine'">ShipRule Engine</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-          rel="stylesheet"
-          integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
-          crossorigin="anonymous">
-    <style>
-        body {
-            background-color: #f8f9fa;
-        }
-        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
-            outline: 3px solid #0d6efd;
-            outline-offset: 2px;
-        }
-        .mono-code {
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            font-size: 0.875rem;
-        }
-        .payload-pre {
-            max-width: 36rem;
-            max-height: 9rem;
-            overflow: auto;
-            white-space: pre-wrap;
-            word-break: break-word;
-            font-size: 0.8rem;
-            margin-bottom: 0;
-        }
-    </style>
+    <link rel="stylesheet" th:href="@{/css/shiprule.css}">
 </head>
 <body>
 <div th:fragment="navbar(activeNav)">
-    <div th:if="${devMode}" class="bg-warning-subtle border-bottom border-warning text-dark py-2" role="status">
-        <div class="container d-flex flex-wrap justify-content-between align-items-center small">
-            <span><strong>Development Mode Active:</strong> Authentication is relaxed for local testing. CSRF protection remains enabled on admin forms.</span>
-            <span class="mono-code">profile=dev</span>
-        </div>
-    </div>
-
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm mb-4" aria-label="Primary administration navigation">
-        <div class="container">
-            <a class="navbar-brand fw-semibold" th:href="@{/admin/rules}">ShipRule Engine Ops</a>
-            <div class="navbar-nav me-auto flex-row gap-3">
-                <a class="nav-link"
-                   th:classappend="${activeNav == 'rules'} ? ' active fw-semibold' : ''"
-                   th:attr="aria-current=${activeNav == 'rules'} ? 'page' : null"
-                   th:href="@{/admin/rules}">Rate Rules</a>
-                <a class="nav-link"
-                   th:classappend="${activeNav == 'reviews'} ? ' active fw-semibold' : ''"
-                   th:attr="aria-current=${activeNav == 'reviews'} ? 'page' : null"
-                   th:href="@{/admin/reviews}">
-                    Manual Reviews
-                    <span class="badge text-bg-warning ms-1" th:if="${pendingReviewCount > 0}"
-                          th:text="${pendingReviewCount} + ' pending'">0 pending</span>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="app-bar">
+        <div class="app-bar-inner">
+            <div style="display:flex; align-items:center; gap:24px; flex-wrap:wrap;">
+                <a class="brand-lockup" th:href="@{/clerk}">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 17l5-5 4 4 7-9"/>
+                            <circle cx="4" cy="17" r="2" fill="#FFFFFF" stroke="none"/>
+                            <circle cx="20" cy="7" r="2" fill="#FFFFFF" stroke="none"/>
+                        </svg>
+                    </span>
+                    <span>ShipRule</span>
+                    <span class="brand-version mono">v1.1</span>
                 </a>
-                <a class="nav-link"
-                   th:classappend="${activeNav == 'audit'} ? ' active fw-semibold' : ''"
-                   th:attr="aria-current=${activeNav == 'audit'} ? 'page' : null"
-                   th:href="@{/admin/audit}">Audit Log</a>
+
+                <nav class="nav-pills" aria-label="Primary ShipRule navigation">
+                    <a class="nav-pill"
+                       th:classappend="${activeNav == 'clerk'} ? ' active' : ''"
+                       th:attr="aria-current=${activeNav == 'clerk'} ? 'page' : null"
+                       th:href="@{/clerk}">Smart Counter</a>
+
+                    <a class="nav-pill"
+                       th:if="${canViewAdmin}"
+                       th:classappend="${activeNav == 'rules'} ? ' active' : ''"
+                       th:attr="aria-current=${activeNav == 'rules'} ? 'page' : null"
+                       th:href="@{/admin/rules}">Rate Rules</a>
+
+                    <a class="nav-pill"
+                       th:if="${canViewAdmin}"
+                       th:classappend="${activeNav == 'reviews'} ? ' active' : ''"
+                       th:attr="aria-current=${activeNav == 'reviews'} ? 'page' : null"
+                       th:href="@{/admin/reviews}">
+                        <span>Manual Reviews</span>
+                        <span class="nav-count-badge numeric"
+                              th:if="${pendingReviewCount != null and pendingReviewCount > 0}"
+                              th:text="${pendingReviewCount}">1</span>
+                    </a>
+
+                    <a class="nav-pill"
+                       th:if="${canViewAdmin}"
+                       th:classappend="${activeNav == 'audit'} ? ' active' : ''"
+                       th:attr="aria-current=${activeNav == 'audit'} ? 'page' : null"
+                       th:href="@{/admin/audit}">Audit Log</a>
+                </nav>
             </div>
-            <div class="d-flex gap-2">
-                <a class="btn btn-outline-light btn-sm" th:if="${showSwaggerLink}"
+
+            <div class="app-bar-actions">
+                <span th:if="${devMode}" class="dev-pill" role="status"
+                      title="Development profile: authentication is relaxed for local testing; CSRF remains active on browser forms.">
+                    <span class="dev-dot" aria-hidden="true"></span>
+                    <span>DEV · CSRF Active</span>
+                </span>
+                <a class="btn btn-outline btn-sm" th:if="${showSwaggerLink}"
                    th:href="@{/swagger-ui.html}" target="_blank" rel="noopener">REST Swagger</a>
-                <a class="btn btn-outline-light btn-sm" th:if="${showWsdlLink}"
+                <a class="btn btn-outline btn-sm" th:if="${showWsdlLink}"
                    th:href="@{/ws/rates.wsdl}" target="_blank" rel="noopener">SOAP WSDL</a>
+                <form th:if="${!devMode}" th:action="@{/logout}" method="post" style="display:inline;">
+                    <button type="submit" class="btn btn-outline btn-sm">Sign out</button>
+                </form>
             </div>
         </div>
-    </nav>
+    </header>
 </div>
 
 <div th:fragment="flashMessages">
-    <div th:if="${successMessage}" class="alert alert-success" role="status" aria-live="polite" th:text="${successMessage}"></div>
-    <div th:if="${errorMessage}" class="alert alert-danger" role="alert" aria-live="assertive" th:text="${errorMessage}"></div>
+    <div th:if="${successMessage}" class="flash-banner flash-success" role="status" aria-live="polite">
+        <span th:text="${successMessage}">Success</span>
+    </div>
+    <div th:if="${errorMessage}" class="flash-banner flash-error" role="alert" aria-live="assertive">
+        <span th:text="${errorMessage}">Error</span>
+    </div>
 </div>
 </body>
 </html>

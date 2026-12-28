@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -16,11 +17,16 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
+import org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.util.HttpSessionMutexListener;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 @Configuration
 @Profile("!dev | prod")
@@ -72,9 +78,12 @@ public class SecurityConfig {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         return http
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(paths.matcher(HttpMethod.GET, "/css/**")).permitAll()
                         .requestMatchers(paths.matcher("/actuator/health"), paths.matcher("/actuator/health/**")).permitAll()
                         .requestMatchers(paths.matcher("/login"), paths.matcher("/error")).permitAll()
-                        .requestMatchers(paths.matcher("/"), paths.matcher("/admin/**")).hasRole("ADMIN")
+                        .requestMatchers(paths.matcher("/clerk"), paths.matcher("/clerk/**")).hasAnyRole("CLERK", "ADMIN")
+                        .requestMatchers(paths.matcher("/")).hasAnyRole("CLERK", "ADMIN")
+                        .requestMatchers(paths.matcher("/admin/**")).hasRole("ADMIN")
                         .requestMatchers(
                                 paths.matcher("/actuator/info"),
                                 paths.matcher("/actuator/metrics"),
@@ -87,7 +96,7 @@ public class SecurityConfig {
                         ).hasRole("ADMIN")
                         .anyRequest().denyAll()
                 )
-                .formLogin(Customizer.withDefaults())
+                .formLogin(login -> login.successHandler(roleAwareLoginSuccessHandler()))
                 .logout(Customizer.withDefaults())
                 .build();
     }
@@ -101,7 +110,9 @@ public class SecurityConfig {
     public UserDetailsService adminUserDetailsService(
             PasswordEncoder passwordEncoder,
             @Value("${shiprule.admin.username:admin}") String adminUsername,
-            @Value("${shiprule.admin.password:}") String adminPassword
+            @Value("${shiprule.admin.password:}") String adminPassword,
+            @Value("${shiprule.clerk.username:}") String clerkUsername,
+            @Value("${shiprule.clerk.password:}") String clerkPassword
     ) {
         if (adminUsername == null || adminUsername.isBlank() || adminUsername.length() > 255) {
             throw new IllegalStateException("SHIPRULE_ADMIN_USERNAME must be non-blank and at most 255 characters.");
@@ -112,11 +123,59 @@ public class SecurityConfig {
             );
         }
 
-        UserDetails admin = User.builder()
+        List<UserDetails> users = new ArrayList<>();
+        users.add(User.builder()
                 .username(adminUsername.trim())
                 .password(passwordEncoder.encode(adminPassword))
                 .roles("ADMIN")
-                .build();
-        return new InMemoryUserDetailsManager(admin);
+                .build());
+
+        boolean hasClerkUser = clerkUsername != null && !clerkUsername.isBlank();
+        boolean hasClerkPass = clerkPassword != null && !clerkPassword.isBlank();
+        if (hasClerkUser != hasClerkPass) {
+            throw new IllegalStateException(
+                    "SHIPRULE_CLERK_USERNAME and SHIPRULE_CLERK_PASSWORD must both be set when configuring a clerk account."
+            );
+        }
+        if (hasClerkUser) {
+            String trimmedClerk = clerkUsername.trim();
+            if (trimmedClerk.length() > 255) {
+                throw new IllegalStateException("SHIPRULE_CLERK_USERNAME must be at most 255 characters.");
+            }
+            if (trimmedClerk.equalsIgnoreCase(adminUsername.trim())) {
+                throw new IllegalStateException("SHIPRULE_CLERK_USERNAME must differ from SHIPRULE_ADMIN_USERNAME.");
+            }
+            users.add(User.builder()
+                    .username(trimmedClerk)
+                    .password(passwordEncoder.encode(clerkPassword))
+                    .roles("CLERK")
+                    .build());
+        }
+
+        return new InMemoryUserDetailsManager(users);
+    }
+
+    @Bean
+    public HttpSessionMutexListener httpSessionMutexListener() {
+        return new HttpSessionMutexListener();
+    }
+
+    private AuthenticationSuccessHandler roleAwareLoginSuccessHandler() {
+        SavedRequestAwareAuthenticationSuccessHandler adminHandler = new SavedRequestAwareAuthenticationSuccessHandler();
+        adminHandler.setDefaultTargetUrl("/admin/rules");
+
+        SavedRequestAwareAuthenticationSuccessHandler clerkHandler = new SavedRequestAwareAuthenticationSuccessHandler();
+        clerkHandler.setDefaultTargetUrl("/clerk");
+        clerkHandler.setAlwaysUseDefaultTargetUrl(true);
+
+        return (request, response, authentication) -> {
+            boolean isAdmin = authentication.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+            if (isAdmin) {
+                adminHandler.onAuthenticationSuccess(request, response, authentication);
+            } else {
+                clerkHandler.onAuthenticationSuccess(request, response, authentication);
+            }
+        };
     }
 }

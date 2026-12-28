@@ -1,5 +1,9 @@
 package com.shiprule.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shiprule.clerk.ClerkIntakeExtractor;
+import com.shiprule.clerk.OpenAiClerkIntakeExtractor;
+import com.shiprule.clerk.UnavailableClerkIntakeExtractor;
 import com.shiprule.shipment.OpenAiShipmentNormalizer;
 import com.shiprule.shipment.ShipmentNormalizer;
 import com.shiprule.shipment.UnavailableShipmentNormalizer;
@@ -9,6 +13,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,8 +30,8 @@ public class AiConfig {
 
     private static final Logger log = LoggerFactory.getLogger(AiConfig.class);
 
-    @Bean
-    public ShipmentNormalizer shipmentNormalizer(
+    @Bean(name = "shipRuleChatClient")
+    public ChatClient shipRuleChatClient(
             @Value("${shiprule.ai.enabled:false}") boolean aiEnabled,
             @Value("${shiprule.ai.openai.api-key:}") String apiKey,
             @Value("${shiprule.ai.openai.base-url:https://api.openai.com}") String baseUrl,
@@ -33,13 +39,8 @@ public class AiConfig {
             @Value("${shiprule.ai.openai.connect-timeout-seconds:5}") long connectTimeoutSeconds,
             @Value("${shiprule.ai.openai.read-timeout-seconds:15}") long readTimeoutSeconds
     ) {
-        if (!aiEnabled) {
-            log.info("AI shipment normalization is disabled (shiprule.ai.enabled=false); requests will route to manual review.");
-            return new UnavailableShipmentNormalizer("AI shipment normalization is disabled by configuration.");
-        }
-        if (apiKey == null || apiKey.isBlank()) {
-            log.info("OPENAI_API_KEY is not configured; shipment normalization will route to manual review.");
-            return new UnavailableShipmentNormalizer("AI provider credentials are not configured.");
+        if (!aiEnabled || apiKey == null || apiKey.isBlank()) {
+            return null;
         }
 
         HttpClient httpClient = HttpClient.newBuilder()
@@ -62,7 +63,7 @@ public class AiConfig {
                 .temperature(0.0)
                 .build();
 
-        // Disable Spring AI's default multi-minute retry template so failures route quickly to manual review.
+        // Disable Spring AI's default multi-minute retry template so failures route quickly to fallback/review.
         RetryTemplate noRetryTemplate = RetryTemplate.builder()
                 .maxAttempts(1)
                 .build();
@@ -73,9 +74,42 @@ public class AiConfig {
                 .retryTemplate(noRetryTemplate)
                 .build();
 
-        ChatClient chatClient = ChatClient.builder(chatModel).build();
-        log.info("Configured OpenAI shipment normalizer with model '{}' (maxAttempts=1, readTimeout={}s).",
+        log.info("Configured OpenAI ChatClient with model '{}' (maxAttempts=1, readTimeout={}s).",
                 model, readTimeoutSeconds);
-        return new OpenAiShipmentNormalizer(chatClient);
+        return ChatClient.builder(chatModel).build();
+    }
+
+    @Bean
+    public ShipmentNormalizer shipmentNormalizer(
+            @Qualifier("shipRuleChatClient") ObjectProvider<ChatClient> chatClientProvider,
+            ObjectMapper objectMapper,
+            @Value("${shiprule.ai.enabled:false}") boolean aiEnabled
+    ) {
+        if (!aiEnabled) {
+            return new UnavailableShipmentNormalizer("AI shipment normalization is disabled by configuration.");
+        }
+        ChatClient chatClient = chatClientProvider.getIfAvailable();
+        if (chatClient != null) {
+            return new OpenAiShipmentNormalizer(chatClient, objectMapper);
+        }
+        String reason = "AI provider credentials are not configured.";
+        log.info("ShipmentNormalizer running in offline fallback mode: {}", reason);
+        return new UnavailableShipmentNormalizer(reason);
+    }
+
+    @Bean
+    public ClerkIntakeExtractor clerkIntakeExtractor(
+            @Qualifier("shipRuleChatClient") ObjectProvider<ChatClient> chatClientProvider,
+            ObjectMapper objectMapper,
+            @Value("${shiprule.ai.enabled:false}") boolean aiEnabled
+    ) {
+        if (!aiEnabled) {
+            return new UnavailableClerkIntakeExtractor("AI intake extraction is disabled by configuration.");
+        }
+        ChatClient chatClient = chatClientProvider.getIfAvailable();
+        if (chatClient != null) {
+            return new OpenAiClerkIntakeExtractor(chatClient, objectMapper);
+        }
+        return new UnavailableClerkIntakeExtractor("AI provider credentials are not configured.");
     }
 }

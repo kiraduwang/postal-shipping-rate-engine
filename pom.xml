@@ -13,7 +13,7 @@
 
     <groupId>com.shiprule</groupId>
     <artifactId>shiprule-engine</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.1.0-SNAPSHOT</version>
     <name>shiprule-engine</name>
     <description>Enterprise shipping rate rule engine with dual REST/SOAP APIs, JDBC/JPA persistence, transactional outbox Kafka auditing, and bounded Spring AI normalization.</description>
 
