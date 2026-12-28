@@ -24,6 +24,9 @@
                 <xs:element name="weightOz" type="xs:int"/>
                 <xs:element name="originZip" type="tns:ZipCodeType"/>
                 <xs:element name="destinationZip" type="tns:ZipCodeType"/>
+                <xs:element name="lengthIn" type="xs:int" minOccurs="0"/>
+                <xs:element name="widthIn" type="xs:int" minOccurs="0"/>
+                <xs:element name="heightIn" type="xs:int" minOccurs="0"/>
             </xs:sequence>
         </xs:complexType>
     </xs:element>
@@ -41,6 +44,9 @@
                 <xs:element name="totalCents" type="xs:long"/>
                 <xs:element name="currency" type="xs:string"/>
                 <xs:element name="ruleVersion" type="xs:long"/>
+                <xs:element name="billableWeightOz" type="xs:int" minOccurs="0"/>
+                <xs:element name="dimensionalWeightOz" type="xs:int" minOccurs="0"/>
+                <xs:element name="dimensionalPricingApplied" type="xs:boolean" minOccurs="0"/>
             </xs:sequence>
         </xs:complexType>
     </xs:element>

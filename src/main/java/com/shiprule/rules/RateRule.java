@@ -1,5 +1,6 @@
 package com.shiprule.rules;
 
+import com.shiprule.pricing.RateSnapshot;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -42,12 +43,39 @@ public class RateRule {
     @Column(name = "requires_air_eligibility", nullable = false)
     private boolean requiresAirEligibility = true;
 
+    @Column(name = "dimensional_enabled", nullable = false)
+    private boolean dimensionalEnabled = false;
+
+    @Column(name = "dimensional_divisor", nullable = false)
+    private int dimensionalDivisor = 166;
+
+    @Column(name = "dimensional_threshold_cubic_in", nullable = false)
+    private int dimensionalThresholdCubicIn = 1728;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    public RateSnapshot toSnapshot() {
+        return new RateSnapshot(
+                id == null ? 0L : id,
+                serviceCode,
+                displayName,
+                baseRateCents,
+                perOunceCents,
+                perZoneCents,
+                maxWeightOz,
+                active,
+                requiresAirEligibility,
+                dimensionalEnabled,
+                dimensionalDivisor,
+                dimensionalThresholdCubicIn,
+                version == null ? 0L : version
+        );
+    }
 
     public Long getId() {
         return id;
@@ -119,6 +147,30 @@ public class RateRule {
 
     public void setRequiresAirEligibility(boolean requiresAirEligibility) {
         this.requiresAirEligibility = requiresAirEligibility;
+    }
+
+    public boolean isDimensionalEnabled() {
+        return dimensionalEnabled;
+    }
+
+    public void setDimensionalEnabled(boolean dimensionalEnabled) {
+        this.dimensionalEnabled = dimensionalEnabled;
+    }
+
+    public int getDimensionalDivisor() {
+        return dimensionalDivisor;
+    }
+
+    public void setDimensionalDivisor(int dimensionalDivisor) {
+        this.dimensionalDivisor = dimensionalDivisor;
+    }
+
+    public int getDimensionalThresholdCubicIn() {
+        return dimensionalThresholdCubicIn;
+    }
+
+    public void setDimensionalThresholdCubicIn(int dimensionalThresholdCubicIn) {
+        this.dimensionalThresholdCubicIn = dimensionalThresholdCubicIn;
     }
 
     public Long getVersion() {

@@ -3,6 +3,7 @@ package com.shiprule.admin;
 import com.shiprule.audit.AuditEventType;
 import com.shiprule.audit.AuditLog;
 import com.shiprule.audit.AuditLogRepository;
+import com.shiprule.config.DomainConstraints;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Controller;
@@ -30,21 +31,21 @@ public class AdminAuditController {
             @RequestParam(name = "page", defaultValue = "0") int page,
             Model model
     ) {
-        int safePage = Math.max(0, page);
+        int safePage = Math.max(0, Math.min(page, DomainConstraints.MAX_ADMIN_PAGE));
         String trimmedType = eventType == null ? "" : eventType.trim();
         String trimmedCorr = correlationId == null ? "" : correlationId.trim();
 
         PageRequest pageable = PageRequest.of(safePage, PAGE_SIZE);
         Page<AuditLog> auditPage;
         if (!trimmedType.isEmpty() && !trimmedCorr.isEmpty()) {
-            auditPage = auditLogRepository.findByEventTypeAndCorrelationIdOrderByCreatedAtDesc(
+            auditPage = auditLogRepository.findByEventTypeAndCorrelationIdOrderByCreatedAtDescIdDesc(
                     trimmedType, trimmedCorr, pageable);
         } else if (!trimmedType.isEmpty()) {
-            auditPage = auditLogRepository.findByEventTypeOrderByCreatedAtDesc(trimmedType, pageable);
+            auditPage = auditLogRepository.findByEventTypeOrderByCreatedAtDescIdDesc(trimmedType, pageable);
         } else if (!trimmedCorr.isEmpty()) {
-            auditPage = auditLogRepository.findByCorrelationIdOrderByCreatedAtDesc(trimmedCorr, pageable);
+            auditPage = auditLogRepository.findByCorrelationIdOrderByCreatedAtDescIdDesc(trimmedCorr, pageable);
         } else {
-            auditPage = auditLogRepository.findAllByOrderByCreatedAtDesc(pageable);
+            auditPage = auditLogRepository.findAllByOrderByCreatedAtDescIdDesc(pageable);
         }
 
         model.addAttribute("activeNav", "audit");

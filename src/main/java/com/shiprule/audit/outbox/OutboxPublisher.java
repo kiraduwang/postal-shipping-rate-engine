@@ -15,25 +15,27 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Three-stage outbox publisher:
  * 1) Short DB transaction claims PENDING (or lease-expired PROCESSING) rows via FOR UPDATE SKIP LOCKED
- *    with a unique per-batch claim token.
- * 2) Kafka sends execute outside any open DB transaction so locks/connections are never held during network I/O.
+ *    with PostgreSQL CURRENT_TIMESTAMP lease tracking and a unique per-batch claim token.
+ * 2) Kafka sends execute outside any open DB transaction so DB locks/connections are never held during network I/O.
  * 3) Short DB transaction performs an atomic conditional UPDATE gated on (id, status='PROCESSING', claimed_by=claimToken)
- *    so a stale worker whose lease expired can never overwrite a concurrent reclamation.
+ *    with PostgreSQL CURRENT_TIMESTAMP retry scheduling so JVM clock skew cannot break ownership or backoff.
  */
 @Component
 public class OutboxPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
-    private static final long MAX_BACKOFF_SECONDS = 60L;
+    private static final int MAX_BACKOFF_SECONDS = 60;
+    // Allowance per event for Kafka max.block.ms (5s) + serialization/DB finalization overhead (1s).
+    private static final long PER_EVENT_OVERHEAD_SECONDS = 6L;
 
     private final OutboxRepository outboxRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
@@ -41,10 +43,11 @@ public class OutboxPublisher {
     private final ShipRuleMetrics metrics;
     private final TransactionTemplate transactionTemplate;
     private final boolean enabled;
+    private final boolean pollingEnabled;
     private final int batchSize;
     private final int maxRetries;
     private final long sendTimeoutSeconds;
-    private final long leaseSeconds;
+    private final int leaseSeconds;
 
     public OutboxPublisher(
             OutboxRepository outboxRepository,
@@ -53,20 +56,32 @@ public class OutboxPublisher {
             ShipRuleMetrics metrics,
             TransactionTemplate transactionTemplate,
             @Value("${shiprule.outbox.enabled:true}") boolean enabled,
+            @Value("${shiprule.outbox.polling-enabled:true}") boolean pollingEnabled,
             @Value("${shiprule.outbox.batch-size:10}") int batchSize,
             @Value("${shiprule.outbox.max-retries:5}") int maxRetries,
             @Value("${shiprule.outbox.send-timeout-seconds:12}") long sendTimeoutSeconds,
-            @Value("${shiprule.outbox.lease-seconds:180}") long leaseSeconds
+            @Value("${shiprule.outbox.lease-seconds:240}") int leaseSeconds
     ) {
-        if (batchSize <= 0 || sendTimeoutSeconds <= 0 || leaseSeconds <= 0) {
-            throw new IllegalArgumentException("Outbox batchSize, sendTimeoutSeconds, and leaseSeconds must be positive.");
+        if (batchSize <= 0 || maxRetries <= 0 || sendTimeoutSeconds <= 0 || leaseSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "Outbox batchSize, maxRetries, sendTimeoutSeconds, and leaseSeconds must all be positive."
+            );
         }
+        long minLeaseBudget = (long) batchSize * (sendTimeoutSeconds + PER_EVENT_OVERHEAD_SECONDS);
+        if (leaseSeconds <= minLeaseBudget) {
+            throw new IllegalArgumentException(
+                    "Outbox leaseSeconds (" + leaseSeconds + ") must exceed worst-case batch budget "
+                            + minLeaseBudget + "s (batchSize * (sendTimeoutSeconds + producer/DB overhead))."
+            );
+        }
+
         this.outboxRepository = outboxRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
         this.metrics = metrics;
         this.transactionTemplate = transactionTemplate;
         this.enabled = enabled;
+        this.pollingEnabled = pollingEnabled;
         this.batchSize = batchSize;
         this.maxRetries = maxRetries;
         this.sendTimeoutSeconds = sendTimeoutSeconds;
@@ -77,6 +92,13 @@ public class OutboxPublisher {
     }
 
     @Scheduled(fixedDelayString = "${shiprule.outbox.poll-delay-ms:1000}")
+    public void scheduledPublish() {
+        if (!pollingEnabled) {
+            return;
+        }
+        publishPendingBatch();
+    }
+
     public int publishPendingBatch() {
         if (!enabled) {
             return 0;
@@ -87,6 +109,7 @@ public class OutboxPublisher {
         int publishedCount = 0;
 
         for (OutboxEvent event : claimed) {
+            ProducerRecord<String, String> record;
             try {
                 AuditEvent envelope = new AuditEvent(
                         event.getEventId(),
@@ -99,11 +122,7 @@ public class OutboxPublisher {
                         event.getPayload()
                 );
                 String serialized = objectMapper.writeValueAsString(envelope);
-                ProducerRecord<String, String> record = new ProducerRecord<>(
-                        event.getTopic(),
-                        event.getPartitionKey(),
-                        serialized
-                );
+                record = new ProducerRecord<>(event.getTopic(), event.getPartitionKey(), serialized);
                 record.headers().add(new RecordHeader(
                         CorrelationIdContext.HEADER_NAME,
                         event.getCorrelationId().getBytes(StandardCharsets.UTF_8)
@@ -112,23 +131,40 @@ public class OutboxPublisher {
                         "X-Event-Id",
                         event.getEventId().toString().getBytes(StandardCharsets.UTF_8)
                 ));
+            } catch (Exception ex) {
+                recordFailureSafely(event, claimToken, "SERIALIZATION_FAILED", ex);
+                metrics.recordAuditPublishFailure();
+                continue;
+            }
 
+            try {
                 kafkaTemplate.send(record).get(sendTimeoutSeconds, TimeUnit.SECONDS);
-                boolean updated = markPublished(event.getId(), claimToken);
-                if (updated) {
-                    publishedCount++;
-                } else {
-                    log.warn("Outbox event {} lease '{}' was already reclaimed before publish finalization",
-                            event.getEventId(), claimToken);
-                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 log.warn("Outbox publisher interrupted during Kafka send for event {}; stopping batch",
                         event.getEventId());
                 break;
-            } catch (Exception ex) {
-                markRetryOrFailed(event, claimToken, ex);
+            } catch (TimeoutException ex) {
+                recordFailureSafely(event, claimToken, "SEND_OUTCOME_UNKNOWN", ex);
                 metrics.recordAuditPublishFailure();
+                continue;
+            } catch (Exception ex) {
+                recordFailureSafely(event, claimToken, "SEND_FAILED", ex);
+                metrics.recordAuditPublishFailure();
+                continue;
+            }
+
+            try {
+                boolean updated = markPublished(event.getId(), claimToken);
+                if (updated) {
+                    publishedCount++;
+                } else {
+                    log.warn("LEASE_LOST: Outbox event {} lease '{}' was already reclaimed before publish finalization",
+                            event.getEventId(), claimToken);
+                }
+            } catch (Exception ex) {
+                log.error("FINALIZATION_FAILED: Kafka acknowledged event {}, but PostgreSQL markPublished failed; lease expiry will recover idempotently ({})",
+                        event.getEventId(), ex.getClass().getSimpleName());
             }
         }
 
@@ -137,73 +173,81 @@ public class OutboxPublisher {
 
     private List<OutboxEvent> claimBatch(String claimToken) {
         List<OutboxEvent> result = transactionTemplate.execute(status -> {
-            Instant now = Instant.now();
-            Instant leaseCutoff = now.minusSeconds(leaseSeconds);
-            List<OutboxEvent> batch = outboxRepository.lockNextClaimableBatch(now, leaseCutoff, batchSize);
-            for (OutboxEvent event : batch) {
-                event.setStatus(OutboxStatus.PROCESSING);
-                event.setClaimedAt(now);
-                event.setClaimedBy(claimToken);
+            List<OutboxEvent> batch = outboxRepository.lockNextClaimableBatch(leaseSeconds, batchSize);
+            if (batch.isEmpty()) {
+                return Collections.<OutboxEvent>emptyList();
             }
-            return outboxRepository.saveAllAndFlush(batch);
+            List<Long> ids = batch.stream().map(OutboxEvent::getId).toList();
+            outboxRepository.markClaimed(ids, claimToken);
+            return batch;
         });
         return result == null ? Collections.emptyList() : result;
     }
 
     private boolean markPublished(Long outboxId, String claimToken) {
         Boolean updated = transactionTemplate.execute(status ->
-                outboxRepository.markPublishedIfOwned(outboxId, claimToken, Instant.now()) > 0
+                outboxRepository.markPublishedIfOwned(outboxId, claimToken) > 0
         );
         return Boolean.TRUE.equals(updated);
     }
 
-    private void markRetryOrFailed(OutboxEvent event, String claimToken, Exception ex) {
+    private void recordFailureSafely(OutboxEvent event, String claimToken, String category, Exception ex) {
         int nextRetry = event.getRetryCount() + 1;
-        String truncatedError = truncateError(ex.getMessage());
+        String sanitizedError = sanitizeOperatorError(category, ex);
         OutboxStatus nextStatus;
-        Instant nextAttemptAt;
+        int backoffSeconds = 0;
 
         if (nextRetry >= maxRetries) {
             nextStatus = OutboxStatus.FAILED;
-            nextAttemptAt = null;
-            log.error("Outbox event {} exceeded max retries ({}) and was marked FAILED",
-                    event.getEventId(), maxRetries, ex);
         } else {
-            long backoffSeconds = Math.min(MAX_BACKOFF_SECONDS, 1L << Math.min(nextRetry, 6));
+            backoffSeconds = Math.min(MAX_BACKOFF_SECONDS, 1 << Math.min(nextRetry, 6));
             nextStatus = OutboxStatus.PENDING;
-            nextAttemptAt = Instant.now().plusSeconds(backoffSeconds);
-            log.warn("Outbox publish failed for event {} (attempt {}/{}); retrying in {}s: {}",
-                    event.getEventId(), nextRetry, maxRetries, backoffSeconds, ex.getMessage());
         }
 
-        transactionTemplate.executeWithoutResult(status -> {
-            int updated = outboxRepository.markFailureIfOwned(
+        final int appliedBackoff = backoffSeconds;
+        try {
+            Integer updated = transactionTemplate.execute(status -> outboxRepository.markFailureIfOwned(
                     event.getId(),
                     claimToken,
                     nextStatus.name(),
                     nextRetry,
-                    truncatedError,
-                    nextAttemptAt
-            );
-            if (updated == 0) {
-                log.warn("Outbox event {} lease '{}' was already reclaimed before failure finalization",
+                    sanitizedError,
+                    appliedBackoff
+            ));
+            if (updated == null || updated == 0) {
+                log.warn("LEASE_LOST: Outbox event {} lease '{}' was reclaimed before failure finalization",
                         event.getEventId(), claimToken);
+                return;
             }
-        });
+            if (nextStatus == OutboxStatus.FAILED) {
+                log.error("Outbox event {} exceeded max attempts ({}) and transitioned to FAILED ({})",
+                        event.getEventId(), maxRetries, sanitizedError);
+            } else {
+                log.warn("Outbox publish failed for event {} (attempt {}/{}); scheduled retry in {}s ({})",
+                        event.getEventId(), nextRetry, maxRetries, appliedBackoff, sanitizedError);
+            }
+        } catch (Exception dbEx) {
+            log.error("FINALIZATION_FAILED: Could not persist retry/failure state for outbox event {} ({}); lease expiry will reclaim it",
+                    event.getEventId(), dbEx.getClass().getSimpleName());
+        }
     }
 
-    private long safeCount(OutboxStatus status) {
+    private Number safeCount(OutboxStatus status) {
         try {
             return outboxRepository.countByStatus(status);
         } catch (Exception ex) {
-            return -1L;
+            return Double.NaN;
         }
     }
 
-    private String truncateError(String message) {
-        if (message == null || message.isBlank()) {
-            return "Kafka publish failed";
-        }
-        return message.length() <= 500 ? message : message.substring(0, 500);
+    private String sanitizeOperatorError(String category, Exception ex) {
+        String type = ex == null ? "UnknownException" : ex.getClass().getSimpleName();
+        String summary = switch (category) {
+            case "SERIALIZATION_FAILED" -> "Audit envelope serialization error";
+            case "SEND_OUTCOME_UNKNOWN" -> "Kafka broker acknowledgement timed out";
+            default -> "Kafka publish rejected or broker unreachable";
+        };
+        String combined = category + " (" + type + "): " + summary;
+        return combined.length() <= 500 ? combined : combined.substring(0, 500);
     }
 }

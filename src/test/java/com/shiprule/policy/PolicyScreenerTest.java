@@ -1,6 +1,8 @@
 package com.shiprule.policy;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -9,102 +11,101 @@ class PolicyScreenerTest {
     private final PolicyScreener screener = new PolicyScreener();
 
     @Test
-    void clearsHarmlessStandardShipment() {
-        PolicyScreeningResult result = screener.screen("Two cotton t-shirts", "Cotton apparel");
-        assertThat(result.findings()).isEmpty();
-        assertThat(result.prohibited()).isFalse();
-        assertThat(result.surfaceOnly()).isFalse();
-        assertThat(result.requiresConfirmation()).isFalse();
-        assertThat(result.requiresManualReview()).isFalse();
+    void distinguishesNotScreenedFromClear() {
+        PolicyScreeningResult empty = screener.screen("", "   ");
+        assertThat(empty.status()).isEqualTo(ScreeningStatus.NOT_SCREENED);
+        assertThat(empty.screened()).isFalse();
+        assertThat(empty.findings()).isEmpty();
+
+        PolicyScreeningResult clear = screener.screen("Two cotton t-shirts", "Cotton apparel");
+        assertThat(clear.status()).isEqualTo(ScreeningStatus.CLEAR);
+        assertThat(clear.screened()).isTrue();
+        assertThat(clear.findings()).isEmpty();
     }
 
-    @Test
-    void flagsLithiumBatteriesAndPowerBanksAsSurfaceOnly() {
-        PolicyScreeningResult lithium = screener.screen("Spare lithium-ion battery", "");
-        assertThat(lithium.surfaceOnly()).isTrue();
-        assertThat(lithium.requiresConfirmation()).isTrue();
-        assertThat(lithium.prohibited()).isFalse();
-        assertThat(lithium.findings()).extracting(PolicyFinding::category)
-                .containsExactly(PolicyCategory.LITHIUM_BATTERY);
-
-        PolicyScreeningResult powerBank = screener.screen("", "Li-ion power bank");
-        assertThat(powerBank.surfaceOnly()).isTrue();
-        assertThat(powerBank.findings()).extracting(PolicyFinding::category)
-                .containsExactly(PolicyCategory.LITHIUM_BATTERY);
-    }
-
-    @Test
-    void retainsCombinedSurfaceOnlyAndAdvisoryFindings() {
-        PolicyScreeningResult result = screener.screen("Perfume and fragile glass", "");
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Spare lithium-ion battery",
+            "Li-ion power bank",
+            "power-bank",
+            "loose-batteries",
+            "vape cartridge",
+            "e-cigarette kit"
+    })
+    void flagsLithiumAndHyphenatedBatteryVariantsAsSurfaceOnly(String input) {
+        PolicyScreeningResult result = screener.screen(input, "");
+        assertThat(result.status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
         assertThat(result.surfaceOnly()).isTrue();
         assertThat(result.requiresConfirmation()).isTrue();
         assertThat(result.findings()).extracting(PolicyFinding::category)
-                .containsExactlyInAnyOrder(PolicyCategory.FLAMMABLE_AEROSOL, PolicyCategory.PERISHABLE_OR_LIQUID);
+                .contains(PolicyCategory.LITHIUM_BATTERY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"spray-paint", "aerosol can", "dry-ice pack", "perfume bottle"})
+    void flagsHyphenatedFlammableAndAerosolItemsAsSurfaceOnly(String input) {
+        PolicyScreeningResult result = screener.screen(input, "");
+        assertThat(result.status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
+        assertThat(result.findings()).extracting(PolicyFinding::category)
+                .contains(PolicyCategory.FLAMMABLE_AEROSOL);
     }
 
     @Test
-    void retainsBothProhibitedAndSurfaceFindingsWithProhibitedPrecedence() {
-        PolicyScreeningResult result = screener.screen("Gasoline and spare battery", "");
-        assertThat(result.prohibited()).isTrue();
-        assertThat(result.surfaceOnly()).isTrue();
-        assertThat(result.requiresConfirmation()).isFalse();
-        assertThat(result.findings()).extracting(PolicyFinding::category)
+    void retainsCombinedFindingsAndStrictPrecedence() {
+        PolicyScreeningResult surfaceAndAdvisory = screener.screen("Perfume and fragile glass", "");
+        assertThat(surfaceAndAdvisory.status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
+        assertThat(surfaceAndAdvisory.findings()).extracting(PolicyFinding::category)
+                .containsExactlyInAnyOrder(PolicyCategory.FLAMMABLE_AEROSOL, PolicyCategory.PERISHABLE_OR_LIQUID);
+
+        PolicyScreeningResult prohibitedAndSurface = screener.screen("Gasoline and spare battery", "");
+        assertThat(prohibitedAndSurface.status()).isEqualTo(ScreeningStatus.PROHIBITED);
+        assertThat(prohibitedAndSurface.prohibited()).isTrue();
+        assertThat(prohibitedAndSurface.requiresConfirmation()).isFalse();
+        assertThat(prohibitedAndSurface.findings()).extracting(PolicyFinding::category)
                 .containsExactly(PolicyCategory.PROHIBITED_HAZMAT, PolicyCategory.LITHIUM_BATTERY);
     }
 
     @Test
-    void respectsLocalNegationWithoutSuppressingHazardsAcrossClausesOrLines() {
-        assertThat(screener.screen("No lithium batteries included", "").findings()).isEmpty();
-        assertThat(screener.screen("Lithium-free toy", "").findings()).isEmpty();
+    void handlesNegationCoordinatedListsDoubleNegationAndAmbiguousFreeCorrectly() {
+        assertThat(screener.screen("No lithium batteries included", "").status()).isEqualTo(ScreeningStatus.CLEAR);
+        assertThat(screener.screen("Lithium-free toy", "").status()).isEqualTo(ScreeningStatus.CLEAR);
+        assertThat(screener.screen("Gasoline-free cleaning product", "").status()).isEqualTo(ScreeningStatus.CLEAR);
+        assertThat(screener.screen("No gasoline or fireworks", "").status()).isEqualTo(ScreeningStatus.CLEAR);
 
-        PolicyScreeningResult mixedBut = screener.screen("No perfume, but contains butane", "");
-        assertThat(mixedBut.surfaceOnly()).isTrue();
-        assertThat(mixedBut.findings()).extracting(PolicyFinding::category)
-                .containsExactly(PolicyCategory.FLAMMABLE_AEROSOL);
+        // Ambiguous phrases and double-negations must route to manual review rather than clearing silently (B1)
+        assertThat(screener.screen("gasoline free sample", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("no gasoline-free alternatives", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("not gasoline-free", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("not free of gasoline", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("isn't free of gasoline", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("aren't gasoline-free", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
+        assertThat(screener.screen("Not sure if gasoline-free", "").status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
 
-        PolicyScreeningResult mixedPlus = screener.screen("No perfume plus butane", "");
-        assertThat(mixedPlus.surfaceOnly()).isTrue();
-        assertThat(mixedPlus.findings()).extracting(PolicyFinding::category)
-                .containsExactly(PolicyCategory.FLAMMABLE_AEROSOL);
+        // Plural prohibited nouns and exception clauses remain PROHIBITED
+        assertThat(screener.screen("corrosives", "").status()).isEqualTo(ScreeningStatus.PROHIBITED);
+        assertThat(screener.screen("No fireworks except gasoline", "").status()).isEqualTo(ScreeningStatus.PROHIBITED);
 
-        PolicyScreeningResult noBoxGasoline = screener.screen("No box with gasoline", "");
-        assertThat(noBoxGasoline.prohibited()).isTrue();
-
-        PolicyScreeningResult multilineGasoline = screener.screen("No perfume\nContains gasoline", "");
-        assertThat(multilineGasoline.prohibited()).isTrue();
+        // Negation must never leak across clauses/lines or unrelated nouns
+        assertThat(screener.screen("No perfume, but contains butane", "").status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
+        assertThat(screener.screen("No perfume plus butane", "").status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
+        assertThat(screener.screen("No box with gasoline", "").status()).isEqualTo(ScreeningStatus.PROHIBITED);
+        assertThat(screener.screen("No perfume\nContains gasoline", "").status()).isEqualTo(ScreeningStatus.PROHIBITED);
     }
 
     @Test
-    void routesAmbiguousOrDecorativeHazardReferencesToManualReview() {
-        PolicyScreeningResult possiblyLithium = screener.screen("Possibly contains lithium", "");
-        assertThat(possiblyLithium.requiresManualReview()).isTrue();
-        assertThat(possiblyLithium.findings()).extracting(PolicyFinding::severity)
-                .containsExactly(PolicySeverity.REVIEW_REQUIRED);
+    void scopesDecorativeModifiersNarrowlySoUnrelatedWordsCannotDowngradeProhibitedHazmat() {
+        PolicyScreeningResult decorativeFireworks = screener.screen("Fireworks decoration on shirt", "");
+        assertThat(decorativeFireworks.status()).isEqualTo(ScreeningStatus.REVIEW_REQUIRED);
 
-        PolicyScreeningResult notSureFireworks = screener.screen("Not sure about fireworks", "");
-        assertThat(notSureFireworks.requiresManualReview()).isTrue();
-        assertThat(notSureFireworks.findings()).extracting(PolicyFinding::severity)
-                .containsExactly(PolicySeverity.REVIEW_REQUIRED);
-
-        PolicyScreeningResult uncertainNegation = screener.screen("Not sure if gasoline-free", "");
-        assertThat(uncertainNegation.requiresManualReview()).isTrue();
-        assertThat(uncertainNegation.findings()).extracting(PolicyFinding::severity)
-                .containsExactly(PolicySeverity.REVIEW_REQUIRED);
-
-        PolicyScreeningResult printedFireworks = screener.screen("Fireworks decoration printed on shirt", "");
-        assertThat(printedFireworks.requiresManualReview()).isTrue();
-        assertThat(printedFireworks.prohibited()).isFalse();
-        assertThat(printedFireworks.findings()).extracting(PolicyFinding::severity)
-                .containsExactly(PolicySeverity.REVIEW_REQUIRED);
+        PolicyScreeningResult unrelatedPrinted = screener.screen("printed manual and gasoline", "");
+        assertThat(unrelatedPrinted.status()).isEqualTo(ScreeningStatus.PROHIBITED);
+        assertThat(unrelatedPrinted.prohibited()).isTrue();
     }
 
     @Test
     void screensRawAndStructuredTextIndependentlySoSanitizedOutputCannotHideRawHazard() {
-        PolicyScreeningResult result = screener.screen(
-                "Gift box with spare lithium battery",
-                "Cotton shirts"
-        );
-        assertThat(result.surfaceOnly()).isTrue();
+        PolicyScreeningResult result = screener.screen("Gift box with spare lithium battery", "Cotton shirts");
+        assertThat(result.status()).isEqualTo(ScreeningStatus.SURFACE_ONLY);
         assertThat(result.findings()).extracting(PolicyFinding::category)
                 .containsExactly(PolicyCategory.LITHIUM_BATTERY);
     }

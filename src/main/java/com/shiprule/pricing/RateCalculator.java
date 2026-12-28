@@ -4,6 +4,8 @@ import com.shiprule.error.DomainException;
 import com.shiprule.error.ErrorCode;
 import org.springframework.stereotype.Component;
 
+import java.io.Serializable;
+
 @Component
 public class RateCalculator {
 
@@ -30,6 +32,6 @@ public class RateCalculator {
             long weightChargeCents,
             long zoneSurchargeCents,
             long totalCents
-    ) {
+    ) implements Serializable {
     }
 }

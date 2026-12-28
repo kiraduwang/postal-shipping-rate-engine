@@ -90,16 +90,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ProblemDetail handleDataIntegrityViolation(DataIntegrityViolationException ex) {
-        log.warn("Data integrity violation during API request", ex);
+        log.error("Unexpected database integrity constraint violation during API request", ex);
         return buildProblemDetail(
-                ErrorCode.STALE_VERSION,
-                "Request conflicted with current resource constraints.",
+                ErrorCode.INTERNAL_ERROR,
+                "A persistence constraint prevented completing the request.",
                 null
         );
     }
 
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
+        if (InfrastructureExceptionClassifier.isTransientDatabaseFailure(ex)) {
+            return handleDatabaseUnavailable(ex);
+        }
         log.error("Unhandled exception during API request", ex);
         return buildProblemDetail(
                 ErrorCode.INTERNAL_ERROR,

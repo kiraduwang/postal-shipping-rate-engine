@@ -14,7 +14,10 @@ public class RateQuoteSoapMapper {
                 soapRequest.getServiceCode(),
                 soapRequest.getWeightOz(),
                 soapRequest.getOriginZip(),
-                soapRequest.getDestinationZip()
+                soapRequest.getDestinationZip(),
+                soapRequest.getLengthIn(),
+                soapRequest.getWidthIn(),
+                soapRequest.getHeightIn()
         );
     }
 
@@ -30,6 +33,9 @@ public class RateQuoteSoapMapper {
         soapResponse.setTotalCents(quoteResponse.totalCents());
         soapResponse.setCurrency(quoteResponse.currency());
         soapResponse.setRuleVersion(quoteResponse.ruleVersion());
+        soapResponse.setBillableWeightOz(quoteResponse.billableWeightOz());
+        soapResponse.setDimensionalWeightOz(quoteResponse.dimensionalWeightOz());
+        soapResponse.setDimensionalPricingApplied(quoteResponse.dimensionalPricingApplied());
         return soapResponse;
     }
 }

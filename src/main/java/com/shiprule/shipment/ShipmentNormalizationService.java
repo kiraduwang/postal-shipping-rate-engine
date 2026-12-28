@@ -1,5 +1,6 @@
 package com.shiprule.shipment;
 
+import com.shiprule.config.DomainConstraints;
 import com.shiprule.observability.CorrelationIdContext;
 import com.shiprule.review.ManualReview;
 import com.shiprule.review.ManualReviewService;
@@ -73,15 +74,13 @@ public class ShipmentNormalizationService {
         Optional<ShipmentValidator.ValidationFailure> validationFailure = shipmentValidator.validate(candidate);
         if (validationFailure.isPresent()) {
             ShipmentValidator.ValidationFailure failure = validationFailure.get();
-            Double confidence = candidate == null
-                    || candidate.confidence() == null
-                    || !Double.isFinite(candidate.confidence())
+            Double safeConfidence = candidate == null
                     ? null
-                    : candidate.confidence();
+                    : DomainConstraints.validConfidenceOrNull(candidate.confidence());
             ManualReview review = manualReviewService.queueForReview(
                     rawText,
                     failure.reason(),
-                    confidence,
+                    safeConfidence,
                     failure.category()
             );
             return new NormalizationOutcome.QueuedForReview(new ManualReviewQueuedResponse(

@@ -30,6 +30,11 @@ public class AiConfig {
 
     private static final Logger log = LoggerFactory.getLogger(AiConfig.class);
 
+    @Bean
+    public AiJsonDecoder aiJsonDecoder(ObjectMapper objectMapper) {
+        return new AiJsonDecoder(objectMapper);
+    }
+
     @Bean(name = "shipRuleChatClient")
     public ChatClient shipRuleChatClient(
             @Value("${shiprule.ai.enabled:false}") boolean aiEnabled,
@@ -37,7 +42,8 @@ public class AiConfig {
             @Value("${shiprule.ai.openai.base-url:https://api.openai.com}") String baseUrl,
             @Value("${shiprule.ai.openai.model:gpt-4o-mini}") String model,
             @Value("${shiprule.ai.openai.connect-timeout-seconds:5}") long connectTimeoutSeconds,
-            @Value("${shiprule.ai.openai.read-timeout-seconds:15}") long readTimeoutSeconds
+            @Value("${shiprule.ai.openai.read-timeout-seconds:15}") long readTimeoutSeconds,
+            @Value("${shiprule.ai.openai.max-tokens:600}") int maxTokens
     ) {
         if (!aiEnabled || apiKey == null || apiKey.isBlank()) {
             return null;
@@ -61,6 +67,7 @@ public class AiConfig {
         OpenAiChatOptions options = OpenAiChatOptions.builder()
                 .model(model)
                 .temperature(0.0)
+                .maxTokens(maxTokens)
                 .build();
 
         // Disable Spring AI's default multi-minute retry template so failures route quickly to fallback/review.
@@ -74,15 +81,15 @@ public class AiConfig {
                 .retryTemplate(noRetryTemplate)
                 .build();
 
-        log.info("Configured OpenAI ChatClient with model '{}' (maxAttempts=1, readTimeout={}s).",
-                model, readTimeoutSeconds);
+        log.info("Configured OpenAI ChatClient with model '{}' (maxAttempts=1, maxTokens={}, readTimeout={}s).",
+                model, maxTokens, readTimeoutSeconds);
         return ChatClient.builder(chatModel).build();
     }
 
     @Bean
     public ShipmentNormalizer shipmentNormalizer(
             @Qualifier("shipRuleChatClient") ObjectProvider<ChatClient> chatClientProvider,
-            ObjectMapper objectMapper,
+            AiJsonDecoder aiJsonDecoder,
             @Value("${shiprule.ai.enabled:false}") boolean aiEnabled
     ) {
         if (!aiEnabled) {
@@ -90,7 +97,7 @@ public class AiConfig {
         }
         ChatClient chatClient = chatClientProvider.getIfAvailable();
         if (chatClient != null) {
-            return new OpenAiShipmentNormalizer(chatClient, objectMapper);
+            return new OpenAiShipmentNormalizer(chatClient, aiJsonDecoder);
         }
         String reason = "AI provider credentials are not configured.";
         log.info("ShipmentNormalizer running in offline fallback mode: {}", reason);
@@ -100,7 +107,7 @@ public class AiConfig {
     @Bean
     public ClerkIntakeExtractor clerkIntakeExtractor(
             @Qualifier("shipRuleChatClient") ObjectProvider<ChatClient> chatClientProvider,
-            ObjectMapper objectMapper,
+            AiJsonDecoder aiJsonDecoder,
             @Value("${shiprule.ai.enabled:false}") boolean aiEnabled
     ) {
         if (!aiEnabled) {
@@ -108,7 +115,7 @@ public class AiConfig {
         }
         ChatClient chatClient = chatClientProvider.getIfAvailable();
         if (chatClient != null) {
-            return new OpenAiClerkIntakeExtractor(chatClient, objectMapper);
+            return new OpenAiClerkIntakeExtractor(chatClient, aiJsonDecoder);
         }
         return new UnavailableClerkIntakeExtractor("AI provider credentials are not configured.");
     }

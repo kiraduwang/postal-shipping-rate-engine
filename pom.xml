@@ -13,9 +13,9 @@
 
     <groupId>com.shiprule</groupId>
     <artifactId>shiprule-engine</artifactId>
-    <version>1.1.0-SNAPSHOT</version>
+    <version>2.0.0</version>
     <name>shiprule-engine</name>
-    <description>Enterprise shipping rate rule engine with dual REST/SOAP APIs, JDBC/JPA persistence, transactional outbox Kafka auditing, and bounded Spring AI normalization.</description>
+    <description>Enterprise shipping rate rule engine with dual REST/SOAP APIs, dimensional-weight pricing, deterministic HAZMAT policy, transactional outbox Kafka auditing with operator replay, and strict-CSP Material Design 3 light/dark UI.</description>
 
     <properties>
         <java.version>21</java.version>
@@ -94,14 +94,10 @@
             <artifactId>spring-kafka</artifactId>
         </dependency>
 
-        <!-- Server-Side Admin Operations Console -->
+        <!-- Server-Side Operations Console -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-thymeleaf</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.thymeleaf.extras</groupId>
-            <artifactId>thymeleaf-extras-springsecurity6</artifactId>
         </dependency>
 
         <!-- Security (OAuth2 Resource Server + Session Admin) -->

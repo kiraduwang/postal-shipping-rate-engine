@@ -8,13 +8,13 @@ import java.util.UUID;
 
 public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
 
-    Page<AuditLog> findAllByOrderByCreatedAtDesc(Pageable pageable);
+    Page<AuditLog> findAllByOrderByCreatedAtDescIdDesc(Pageable pageable);
 
-    Page<AuditLog> findByEventTypeOrderByCreatedAtDesc(String eventType, Pageable pageable);
+    Page<AuditLog> findByEventTypeOrderByCreatedAtDescIdDesc(String eventType, Pageable pageable);
 
-    Page<AuditLog> findByCorrelationIdOrderByCreatedAtDesc(String correlationId, Pageable pageable);
+    Page<AuditLog> findByCorrelationIdOrderByCreatedAtDescIdDesc(String correlationId, Pageable pageable);
 
-    Page<AuditLog> findByEventTypeAndCorrelationIdOrderByCreatedAtDesc(
+    Page<AuditLog> findByEventTypeAndCorrelationIdOrderByCreatedAtDescIdDesc(
             String eventType,
             String correlationId,
             Pageable pageable

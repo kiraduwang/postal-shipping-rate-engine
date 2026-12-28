@@ -2,6 +2,9 @@ package com.shiprule.review;
 
 import com.shiprule.audit.AuditEventPublisher;
 import com.shiprule.audit.AuditEventType;
+import com.shiprule.audit.payload.ManualReviewDecisionPayload;
+import com.shiprule.audit.payload.ManualReviewQueuedPayload;
+import com.shiprule.config.DomainConstraints;
 import com.shiprule.error.DomainException;
 import com.shiprule.error.ErrorCode;
 import com.shiprule.observability.ActorProvider;
@@ -13,14 +16,15 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -30,17 +34,20 @@ public class ManualReviewService {
     private final AuditEventPublisher auditEventPublisher;
     private final ActorProvider actorProvider;
     private final ShipRuleMetrics metrics;
+    private final Clock clock;
 
     public ManualReviewService(
             ManualReviewRepository manualReviewRepository,
             AuditEventPublisher auditEventPublisher,
             ActorProvider actorProvider,
-            ShipRuleMetrics metrics
+            ShipRuleMetrics metrics,
+            Clock clock
     ) {
         this.manualReviewRepository = manualReviewRepository;
         this.auditEventPublisher = auditEventPublisher;
         this.actorProvider = actorProvider;
         this.metrics = metrics;
+        this.clock = clock;
     }
 
     @Transactional
@@ -51,43 +58,45 @@ public class ManualReviewService {
             String reasonCategory
     ) {
         String safeReason = truncate(reason, 255);
+        Double safeConfidence = DomainConstraints.validConfidenceOrNull(confidenceScore);
         String correlationId = CorrelationIdContext.currentOrGenerate();
 
         ManualReview review = new ManualReview();
         review.setRawPayload(rawPayload);
         review.setReason(safeReason);
-        review.setConfidenceScore(confidenceScore);
+        review.setConfidenceScore(safeConfidence);
         review.setStatus(ReviewStatus.PENDING);
         review.setCorrelationId(correlationId);
-        review.setCreatedAt(Instant.now());
+        review.setCreatedAt(Instant.now(clock));
 
         ManualReview saved = manualReviewRepository.saveAndFlush(review);
 
-        // Redact raw shipment payload from audit trail to minimize PII spread across Kafka/audit logs
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("reviewId", saved.getId());
-        auditPayload.put("status", saved.getStatus().name());
-        auditPayload.put("reasonCategory", reasonCategory);
-        auditPayload.put("reason", safeReason);
-        auditPayload.put("confidenceScore", confidenceScore);
-        auditPayload.put("payloadLength", rawPayload == null ? 0 : rawPayload.length());
-        auditPayload.put("payloadSha256", sha256Hex(rawPayload == null ? "" : rawPayload));
+        // Redact raw shipment payload from audit trail to minimize PII spread across Kafka/audit logs.
+        ManualReviewQueuedPayload auditPayload = new ManualReviewQueuedPayload(
+                saved.getId(),
+                saved.getStatus().name(),
+                reasonCategory,
+                safeReason,
+                safeConfidence,
+                rawPayload == null ? 0 : rawPayload.length(),
+                sha256Hex(rawPayload == null ? "" : rawPayload)
+        );
 
         auditEventPublisher.enqueue(
                 AuditEventType.MANUAL_REVIEW_QUEUED,
                 "review-" + saved.getId(),
                 auditPayload
         );
-        metrics.recordManualReviewQueued(reasonCategory);
+        recordManualReviewAfterCommit(reasonCategory);
         return saved;
     }
 
     @Transactional(readOnly = true)
     public Page<ManualReview> listReviews(ReviewStatus statusFilter, Pageable pageable) {
         if (statusFilter == null) {
-            return manualReviewRepository.findAllByOrderByCreatedAtDesc(pageable);
+            return manualReviewRepository.findAllByOrderByCreatedAtDescIdDesc(pageable);
         }
-        return manualReviewRepository.findByStatusOrderByCreatedAtDesc(statusFilter, pageable);
+        return manualReviewRepository.findByStatusOrderByCreatedAtDescIdDesc(statusFilter, pageable);
     }
 
     @Transactional(readOnly = true)
@@ -106,7 +115,7 @@ public class ManualReviewService {
 
         ManualReview review = manualReviewRepository.findById(id)
                 .orElseThrow(() -> new DomainException(
-                        ErrorCode.SERVICE_NOT_FOUND,
+                        ErrorCode.REVIEW_NOT_FOUND,
                         "Manual review item " + id + " was not found."
                 ));
 
@@ -127,7 +136,7 @@ public class ManualReviewService {
         String actor = actorProvider.currentActor();
         review.setStatus(form.getDecision());
         review.setReviewedBy(actor);
-        review.setReviewedAt(Instant.now());
+        review.setReviewedAt(Instant.now(clock));
         review.setReviewNotes(form.getReviewNotes() == null ? null : truncate(form.getReviewNotes().trim(), 500));
 
         ManualReview saved;
@@ -145,15 +154,37 @@ public class ManualReviewService {
                 ? AuditEventType.MANUAL_REVIEW_APPROVED
                 : AuditEventType.MANUAL_REVIEW_REJECTED;
 
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("reviewId", saved.getId());
-        auditPayload.put("status", saved.getStatus().name());
-        auditPayload.put("reviewedBy", actor);
-        auditPayload.put("hasReviewNotes", saved.getReviewNotes() != null && !saved.getReviewNotes().isBlank());
-        auditPayload.put("version", saved.getVersion());
+        ManualReviewDecisionPayload auditPayload = new ManualReviewDecisionPayload(
+                saved.getId(),
+                saved.getStatus().name(),
+                actor,
+                saved.getReviewNotes() != null && !saved.getReviewNotes().isBlank(),
+                saved.getVersion()
+        );
 
         auditEventPublisher.enqueue(eventType, "review-" + saved.getId(), auditPayload);
         return saved;
+    }
+
+    private void recordManualReviewAfterCommit(String reasonCategory) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    safeRecordManualReview(reasonCategory);
+                }
+            });
+        } else {
+            safeRecordManualReview(reasonCategory);
+        }
+    }
+
+    private void safeRecordManualReview(String reasonCategory) {
+        try {
+            metrics.recordManualReviewQueued(reasonCategory);
+        } catch (RuntimeException ignored) {
+            // Telemetry failure must never disrupt committed review state.
+        }
     }
 
     private String truncate(String value, int maxLength) {

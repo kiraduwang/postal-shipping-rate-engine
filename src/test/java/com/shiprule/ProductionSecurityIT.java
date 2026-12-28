@@ -229,6 +229,29 @@ class ProductionSecurityIT {
 
         ResponseEntity<String> cssPostResponse = restTemplate.postForEntity("/css/shiprule.css", "", String.class);
         assertThat(cssPostResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // 9. GET /js/theme.js is permitted with strict headers; POST /js/theme.js is denied; /login enforces strict CSP
+        ResponseEntity<String> jsResponse = restTemplate.getForEntity("/js/theme.js", String.class);
+        assertThat(jsResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jsResponse.getBody()).contains("shiprule-theme");
+
+        ResponseEntity<String> jsPostResponse = restTemplate.postForEntity("/js/theme.js", "", String.class);
+        assertThat(jsPostResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        ResponseEntity<String> loginPage = restTemplate.getForEntity("/login", String.class);
+        assertThat(loginPage.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(loginPage.getHeaders().getFirst("Content-Security-Policy"))
+                .contains("script-src 'self'")
+                .contains("style-src-attr 'none'")
+                .doesNotContain("unsafe-inline");
+        assertThat(loginPage.getHeaders().getFirst("Referrer-Policy")).isEqualTo("no-referrer");
+
+        // 10. New /api/v1/rates/compare enforces SCOPE_rates:read
+        String compareJson = "{\"originZip\":\"02108\",\"destinationZip\":\"90001\",\"weightOz\":32}";
+        assertThat(restTemplate.postForEntity("/api/v1/rates/compare", bearerJson(compareJson, validToken), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(restTemplate.postForEntity("/api/v1/rates/compare", bearerJson(compareJson, wrongScope), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     private HttpEntity<String> bearerJson(String body, String token) {

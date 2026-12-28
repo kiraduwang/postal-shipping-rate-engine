@@ -9,7 +9,7 @@ management:
 shiprule:
   dev-mode: true
   ai:
-    enabled: ${SHIPRULE_AI_ENABLED:true}
+    enabled: ${SHIPRULE_AI_ENABLED:false}
 
 logging:
   level:

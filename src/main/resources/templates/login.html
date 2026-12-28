@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/navigation :: head('Sign In')}"></head>
+<body>
+<main id="main-content" class="login-shell">
+    <section class="surface-card-elevated login-card" aria-labelledby="login-heading">
+        <div class="card-header">
+            <div class="brand-lockup">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+                        <path d="M3 7l9 5 9-5"/>
+                        <path d="M12 22V12"/>
+                        <circle cx="19" cy="5" r="2.5" fill="#34D399" stroke="none"/>
+                    </svg>
+                </span>
+                <div>
+                    <h1 id="login-heading" class="card-title">ShipRule Engine Sign In</h1>
+                    <p class="field-hint">Operator &amp; Counter Workbench</p>
+                </div>
+            </div>
+            <button type="button"
+                    class="btn btn-outline btn-sm theme-toggle-btn"
+                    data-theme-toggle="true"
+                    aria-pressed="false"
+                    aria-label="Switch to dark mode">
+                <span data-theme-label="true">Dark</span>
+            </button>
+        </div>
+
+        <div class="card-body stack-md">
+            <div th:if="${param.error}" class="flash-banner flash-error" role="alert">
+                Invalid username or password.
+            </div>
+            <div th:if="${param.logout}" class="flash-banner flash-info" role="status">
+                You have been signed out.
+            </div>
+
+            <form th:action="@{/login}" method="post" class="stack-md">
+                <div class="field">
+                    <label for="username" class="field-label">Username</label>
+                    <input id="username" name="username" type="text" required autocomplete="username" class="input">
+                </div>
+                <div class="field">
+                    <label for="password" class="field-label">Password</label>
+                    <input id="password" name="password" type="password" required autocomplete="current-password" class="input">
+                </div>
+                <button type="submit" class="btn btn-primary">Sign In</button>
+            </form>
+        </div>
+    </section>
+</main>
+</body>
+</html>

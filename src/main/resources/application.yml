@@ -71,8 +71,8 @@ management:
 info:
   app:
     name: ShipRule Engine
-    version: 1.1.0
-    description: Dual REST/SOAP shipping rate rule engine with Smart Counter policy workbench, transactional outbox auditing, and bounded Spring AI.
+    version: 2.0.0
+    description: Dual REST/SOAP postal shipping rate engine with dimensional pricing, deterministic HAZMAT policy, transactional outbox Kafka auditing with replay, and bounded Spring AI.
 
 springdoc:
   swagger-ui:
@@ -89,7 +89,7 @@ shiprule:
     batch-size: 10
     max-retries: 5
     send-timeout-seconds: 12
-    lease-seconds: 180
+    lease-seconds: 240
   ai:
     enabled: ${SHIPRULE_AI_ENABLED:false}
     confidence-threshold: 0.85

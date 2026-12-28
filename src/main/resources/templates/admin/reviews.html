@@ -9,7 +9,7 @@
         <div>
             <h1 class="page-title">Manual Review Queue</h1>
             <p class="page-subtitle">
-                Human-in-the-loop supervisor triage for shipments flagged by bounded AI fallback, low confidence, or hazardous policy ambiguity.
+                Human-in-the-loop supervisor triage for shipments flagged by bounded AI fallback, low confidence, or hazardous policy ambiguity. Recording a disposition logs an audited supervisor decision and never overrides automated hazmat prohibitions.
             </p>
         </div>
     </header>
@@ -18,11 +18,13 @@
     <div class="chip-row" aria-label="Filter reviews by status">
         <a th:href="@{/admin/reviews}"
            class="filter-chip"
-           th:classappend="${selectedStatus == null} ? ' active' : ''">All Statuses</a>
+           th:classappend="${selectedStatus == null} ? ' active' : ''"
+           th:attr="aria-current=${selectedStatus == null} ? 'true' : null">All Statuses</a>
         <a th:each="st : ${statuses}"
            th:href="@{/admin/reviews(status=${st})}"
            class="filter-chip"
            th:classappend="${selectedStatus == st} ? ' active' : ''"
+           th:attr="aria-current=${selectedStatus == st} ? 'true' : null"
            th:text="${st}">PENDING</a>
     </div>
 
@@ -51,7 +53,7 @@
                 <span class="mono field-hint" th:text="'Correlation ID: ' + ${item.correlationId}">corr</span>
             </div>
 
-            <p style="font-weight:600; color:var(--navy); margin-bottom:14px;" th:text="${item.reason}">Reason</p>
+            <p class="review-reason" th:text="${item.reason}">Reason</p>
 
             <details class="disclosure" th:open="${item.status.name() == 'PENDING'}">
                 <summary>Original shipment details &amp; policy evidence</summary>
@@ -64,20 +66,24 @@
                   method="post"
                   class="review-footer">
                 <input type="hidden" name="version" th:value="${item.version}">
-                <div class="field" style="flex:1; min-width:240px;">
-                    <label class="field-label" th:for="'notes-' + ${item.id}">Supervisor review notes (stored in DB only; redacted from Kafka audit)</label>
+                <input type="hidden" name="status" th:if="${selectedStatus != null}" th:value="${selectedStatus.name()}">
+                <input type="hidden" name="page" th:value="${reviewPage.number}">
+                <div class="field flex-grow-field">
+                    <label class="field-label" th:for="'notes-' + ${item.id}">Supervisor disposition notes (stored in PostgreSQL only; redacted from Kafka audit)</label>
                     <input type="text" maxlength="500" class="input"
                            th:id="'notes-' + ${item.id}" name="reviewNotes"
-                           placeholder="Optional decision notes">
+                           placeholder="Optional compliance disposition notes">
                 </div>
                 <div class="row-actions">
-                    <button type="submit" name="decision" value="REJECTED" class="btn btn-danger-outline">Reject</button>
-                    <button type="submit" name="decision" value="APPROVED" class="btn btn-success">Approve</button>
+                    <button type="submit" name="decision" value="REJECTED" class="btn btn-danger-outline"
+                            th:attr="aria-label='Reject review item ' + ${item.id}">Reject</button>
+                    <button type="submit" name="decision" value="APPROVED" class="btn btn-success"
+                            th:attr="aria-label='Approve review item ' + ${item.id}">Approve</button>
                 </div>
             </form>
 
             <!-- Completed Decision Summary -->
-            <div th:unless="${item.status.name() == 'PENDING'}" class="review-footer" style="font-size:13.5px; color:var(--muted);">
+            <div th:unless="${item.status.name() == 'PENDING'}" class="review-footer review-summary-meta">
                 <div>
                     <strong>Reviewed by:</strong> <span th:text="${item.reviewedBy}">operator</span>
                     <span th:if="${item.reviewedAt != null}"> · <span th:text="${item.reviewedAt}">time</span></span>
@@ -96,7 +102,7 @@
         <span class="field-hint numeric"
               th:text="'Page ' + (${reviewPage.number} + 1) + ' of ' + ${reviewPage.totalPages}">Page 1</span>
         <a class="btn btn-outline btn-sm"
-           th:if="${!reviewPage.last}"
+           th:if="${!reviewPage.last and reviewPage.number < 1000}"
            th:href="@{/admin/reviews(status=${selectedStatus}, page=${reviewPage.number + 1})}">Next →</a>
     </nav>
 </main>

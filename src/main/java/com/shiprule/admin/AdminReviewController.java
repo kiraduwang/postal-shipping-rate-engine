@@ -1,5 +1,6 @@
 package com.shiprule.admin;
 
+import com.shiprule.config.DomainConstraints;
 import com.shiprule.error.DomainException;
 import com.shiprule.review.ManualReview;
 import com.shiprule.review.ManualReviewService;
@@ -37,7 +38,7 @@ public class AdminReviewController {
             @RequestParam(name = "page", defaultValue = "0") int page,
             Model model
     ) {
-        int safePage = Math.max(0, page);
+        int safePage = Math.max(0, Math.min(page, DomainConstraints.MAX_ADMIN_PAGE));
         Page<ManualReview> reviewPage = manualReviewService.listReviews(status, PageRequest.of(safePage, PAGE_SIZE));
 
         model.addAttribute("activeNav", "reviews");
@@ -50,10 +51,20 @@ public class AdminReviewController {
     @PostMapping("/{id}/decision")
     public String resolveReview(
             @PathVariable Long id,
+            @RequestParam(name = "status", required = false) ReviewStatus statusFilter,
+            @RequestParam(name = "page", defaultValue = "0") int page,
             @Valid @ModelAttribute ReviewDecisionForm form,
             BindingResult bindingResult,
             RedirectAttributes redirectAttributes
     ) {
+        int safePage = Math.max(0, Math.min(page, DomainConstraints.MAX_ADMIN_PAGE));
+        if (statusFilter != null) {
+            redirectAttributes.addAttribute("status", statusFilter.name());
+        }
+        if (safePage > 0) {
+            redirectAttributes.addAttribute("page", safePage);
+        }
+
         if (bindingResult.hasErrors()) {
             redirectAttributes.addFlashAttribute("errorMessage", "Invalid review decision submission.");
             return "redirect:/admin/reviews";

@@ -9,7 +9,7 @@
         <div>
             <h1 class="page-title">Audit Log</h1>
             <p class="page-subtitle">
-                Idempotent Kafka-consumed audit records persisted to PostgreSQL JSONB with correlation IDs, actors, PII-redacted hashes, and historical pricing snapshots.
+                Idempotent Kafka-consumed audit records persisted to PostgreSQL JSONB (ordered by audit persistence time descending, then ID) with correlation IDs, actors, PII-redacted fingerprints, and historical pricing snapshots.
             </p>
         </div>
     </header>
@@ -39,12 +39,12 @@
     </div>
 
     <section th:unless="${auditPage.empty}" class="surface-card-elevated">
-        <div style="overflow-x:auto;">
+        <div class="scroll-region" tabindex="0" aria-label="Scrollable audit log table">
             <table class="matrix-table">
                 <caption class="visually-hidden">Chronological Kafka-consumed audit log entries</caption>
                 <thead>
                 <tr>
-                    <th scope="col">Occurred At (UTC)</th>
+                    <th scope="col">Occurred / Persisted (UTC)</th>
                     <th scope="col">Event Type</th>
                     <th scope="col">Actor &amp; Aggregate</th>
                     <th scope="col">Correlation ID</th>
@@ -53,21 +53,24 @@
                 </thead>
                 <tbody>
                 <tr th:each="entry, iter : ${auditPage.content}">
-                    <td class="mono numeric" style="font-size:12.5px; color:var(--muted); white-space:nowrap;">
-                        <span class="timeline-dot" aria-hidden="true"></span>
-                        <span th:text="${entry.occurredAt}">2026-12-28T00:00:00Z</span>
+                    <td class="mono numeric timeline-cell">
+                        <div>
+                            <span class="timeline-dot" aria-hidden="true"></span>
+                            <span th:text="${entry.occurredAt}">2026-12-28T00:00:00Z</span>
+                        </div>
+                        <div class="aggregate-id" th:text="'Stored: ' + ${entry.createdAt}">Stored</div>
                     </td>
                     <td>
                         <span class="chip mono"
-                              th:classappend="${entry.eventType == 'QUOTE_ISSUED'} ? ' chip-success' : (${entry.eventType == 'RULE_UPDATED'} ? ' chip-info' : (${entry.eventType == 'MANUAL_REVIEW_QUEUED'} ? ' chip-warning' : ' chip-neutral'))"
+                              th:classappend="${entry.eventType == 'QUOTE_ISSUED'} ? ' chip-success' : (${entry.eventType == 'RULE_UPDATED' or entry.eventType == 'OUTBOX_REPLAY_REQUESTED'} ? ' chip-info' : (${entry.eventType == 'MANUAL_REVIEW_QUEUED'} ? ' chip-warning' : ' chip-neutral'))"
                               th:text="${entry.eventType}">QUOTE_ISSUED</span>
                     </td>
-                    <td style="font-size:13px;">
-                        <div style="font-weight:600; color:var(--navy);" th:text="${entry.actor}">dev-operator</div>
-                        <div class="mono" style="font-size:12px; color:var(--muted);" th:text="${entry.aggregateId}">agg</div>
+                    <td class="actor-cell">
+                        <div class="actor-name" th:text="${entry.actor}">dev-operator</div>
+                        <div class="mono aggregate-id" th:text="${entry.aggregateId}">agg</div>
                     </td>
-                    <td class="mono" style="font-size:12.5px; color:var(--text);" th:text="${entry.correlationId}">corr</td>
-                    <td style="min-width:300px;">
+                    <td class="mono correlation-cell" th:text="${entry.correlationId}">corr</td>
+                    <td class="payload-cell">
                         <details class="disclosure" th:open="${iter.index < 2}">
                             <summary>View JSONB payload</summary>
                             <pre class="code-viewer"><code th:text="${entry.payload.toPrettyString()}"></code></pre>
@@ -86,7 +89,7 @@
         <span class="field-hint numeric"
               th:text="'Page ' + (${auditPage.number} + 1) + ' of ' + ${auditPage.totalPages}">Page 1</span>
         <a class="btn btn-outline btn-sm"
-           th:if="${!auditPage.last}"
+           th:if="${!auditPage.last and auditPage.number < 1000}"
            th:href="@{/admin/audit(eventType=${selectedEventType}, correlationId=${correlationIdFilter}, page=${auditPage.number + 1})}">Next →</a>
     </nav>
 </main>

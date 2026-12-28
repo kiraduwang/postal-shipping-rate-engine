@@ -1,25 +1,81 @@
-# ShipRule Engine
+<p align="center">
+  <img src="docs/assets/shiprule-banner.svg" alt="ShipRule Engine v2.0.0 — Postal Shipping Rate, Dimensional Weight, HAZMAT Policy and Kafka Audit Engine" width="100%">
+</p>
 
-[![CI](https://github.com/kiraduwang/shiprule-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/kiraduwang/shiprule-engine/actions/workflows/ci.yml)
-
-**ShipRule Engine** is a production-style Java 21 / Spring Boot 3.5 modular monolith built to demonstrate enterprise logistics backend patterns: dual **REST + legacy SOAP** interfaces over one shared pricing core, **PostgreSQL 16 + Flyway** with both **Spring Data JPA** and explicit parameterized **`JdbcTemplate`**, a **three-stage PostgreSQL transactional outbox** publishing to **Apache Kafka (KRaft mode)** with an **idempotent audit consumer + dead-letter topic**, an accessible **Thymeleaf Admin Operations Console**, **OAuth2 JWT + session/CSRF** security, and **bounded Spring AI** with deterministic syntax/completeness validation and human-in-the-loop fallback.
-
-> **Disclaimer:** Seeded shipping rates, ZIP3 postal zone pairs, and keyword hazard rules are **illustrative USPS-inspired demonstration data** and do not represent official USPS postage tables, Publication 52 mailability certification, or authoritative CASS/DPV address deliverability verification.
+<p align="center">
+  <a href="https://github.com/kiraduwang/postal-shipping-rate-engine/actions/workflows/ci.yml">
+    <img src="https://github.com/kiraduwang/postal-shipping-rate-engine/actions/workflows/ci.yml/badge.svg" alt="CI Status">
+  </a>
+  <img src="https://img.shields.io/badge/Java-21-0B57D0?style=flat-square" alt="Java 21">
+  <img src="https://img.shields.io/badge/Spring_Boot-3.5-065F46?style=flat-square" alt="Spring Boot 3.5">
+  <img src="https://img.shields.io/badge/PostgreSQL-16-102A43?style=flat-square" alt="PostgreSQL 16">
+  <img src="https://img.shields.io/badge/Apache_Kafka-KRaft-1E3A5F?style=flat-square" alt="Apache Kafka KRaft">
+  <img src="https://img.shields.io/badge/Version-v2.0.0-065F46?style=flat-square" alt="v2.0.0">
+</p>
 
 ---
 
-## For USPS IT / Software Programmer Reviewers (30-Second Map)
+## What Is This? (Explained Simply)
 
-If you are reviewing this repository for a **USPS Software Programmer / IT-19 / IT-21** role, here is where to look first:
+Imagine working the front counter at a post office. A customer walks up with a box and says, *"I want to ship this 2-pound box from Boston to Los Angeles, and it has two shirts and a spare lithium battery inside."*
 
-| What to Inspect | Exact Location | Why It Matters |
+**ShipRule Engine** is the backend brain and counter screen that handles all of that safely in seconds:
+
+- **Calculates fair shipping prices automatically:** Uses the package's **weight**, **box size** (big lightweight boxes get charged for the truck space they take up — called *dimensional weight*), and **distance** (ZIP code zones 1–8) to compare every shipping option side by side.
+- **Blocks dangerous items from airplanes:** Pure Java safety rules automatically catch restricted items (like spare lithium batteries, spray paint, or gasoline), lock out air-shipping options, and send unclear packages to a human supervisor for review.
+- **Lets managers test price changes safely before going live:** Managers can run a **What-If Price Simulator** to preview how a rate change affects real packages before saving, and the database stops two managers from accidentally overwriting each other.
+- **Never loses a receipt or audit trail:** Every quote and rate edit is saved in PostgreSQL and sent through Apache Kafka into a searchable audit log. If Kafka ever goes down temporarily, an **Outbox Recovery Monitor** lets operators replay failed messages cleanly with zero duplicates.
+- **Works in Light Mode and Dark Mode with zero bloated frontends:** Built with pure HTML, Material Design 3 CSS, and one tiny 65-line script under a strict Content Security Policy (zero external CDNs, zero React/Node build tools).
+
+> **Disclaimer:** Seeded shipping rates, ZIP3 postal zone pairs, dimensional divisor (`166`), and keyword hazard rules are **illustrative USPS-inspired demonstration data** and do not represent official USPS postage tables, Publication 52 mailability certification, or CASS/DPV address verification.
+
+---
+
+## Live Proof Run Screenshots (Light & Dark Mode)
+
+Captured directly from a real local 2-command boot (`docker compose up -d --wait` + `mvn spring-boot:run -Dspring-boot.run.profiles=dev`) against live PostgreSQL 16 and Apache Kafka (KRaft) with **zero console errors** and **zero CSP violations**:
+
+### 1. Dark Mode Smart Counter — Issued Quote Receipt with Dimensional Weight (`/clerk`)
+*An oversized `24×18×12 in` (`5,184 cu in`) box weighing 2 lb (`32 oz`) automatically bills at **512 oz dimensional weight** (`$136.50 USD`), rendered in Material Design 3 Dark Mode with a traceable `X-Correlation-Id` and one-click Audit Log jump.*
+
+![Dark Mode Issued Dimensional Weight Receipt](docs/screenshots/v2-clerk-dark-receipt.png)
+
+### 2. Light Mode Smart Counter — Side-by-Side Dimensional Weight Matrix (`/clerk`)
+*Previewing all active domestic services side by side with zero database or audit writes until a clerk explicitly issues the quote.*
+
+![Light Mode Dimensional Weight Rate Matrix](docs/screenshots/v2-clerk-dimweight-light.png)
+
+### 3. Dark Mode HAZMAT Screening — Air-Eligible Services Locked (`/clerk`)
+*Declaring a spare lithium-ion battery automatically triggers deterministic `LITHIUM_BATTERY / SURFACE_ONLY` policy flags, locks air-eligible Priority services (`RESTRICTED`), and requires explicit clerk surface-handling confirmation on Ground Advantage (`$16.50`).*
+
+![Dark Mode Lithium Battery Policy Screening](docs/screenshots/v2-clerk-lithium-dark.png)
+
+### 4. Admin What-If Rate Simulator (`/admin/rules`) & Audit Outbox Reliability Monitor (`/admin/outbox`)
+*Zero-write pre-commit rate simulation across 4 benchmark parcels (including oversized dimensional weight) alongside live PostgreSQL -> Kafka outbox delivery telemetry and atomic replay controls.*
+
+| What-If Rate Simulator (Zero DB Writes) | Audit Outbox Reliability Monitor |
+|---|---|
+| ![What-If Rate Simulator](docs/screenshots/v2-admin-rules-simulator.png) | ![Audit Outbox Reliability Monitor](docs/screenshots/v2-admin-outbox.png) |
+
+### 5. Kafka-Consumed PostgreSQL JSONB Audit Log (`/admin/audit`)
+*Every quote records an immutable historical pricing and policy snapshot (`actualWeightOz`, `billableWeightOz`, `cubicInches`, `ruleVersion`, `policyRuleCodes`) while keeping customer PII out of Kafka topics.*
+
+![Kafka Audit Log JSONB Viewer](docs/screenshots/v2-admin-audit.png)
+
+---
+
+## For USPS IT / Software Programmer Reviewers (30-Second Code Map)
+
+If you are reviewing this repository for a **USPS Software Programmer (IT-19 / IT-21)** or enterprise Java backend role, here is where to look first:
+
+| Enterprise Capability | Exact Code Location | Why It Matters |
 |---|---|---|
-| **Shared REST + Legacy SOAP Core** | `com.shiprule.pricing.PricingService`, `RateQuoteController`, `RateQuoteEndpoint`, `xsd/rates.xsd` | Shows how legacy XML/SOAP and modern REST v1 share one exact pricing engine and validation contract without code duplication or drift. |
-| **Smart Counter + Deterministic HAZMAT Policy** | `com.shiprule.policy.PolicyScreener`, `com.shiprule.clerk.*`, `templates/clerk/index.html` | Shows bounded AI extracting messy text while **pure Java rules** enforce air-eligibility restrictions (`requires_air_eligibility` in PostgreSQL), surface confirmation, and human review fallback. |
-| **Dual Persistence (`JdbcTemplate` + JPA `@Version`)** | `RateLookupJdbcRepository`, `PostalZoneJdbcRepository`, `RateRuleService`, `db/migration/V1..V4` | Explicit parameterized SQL for read-only rate lookups; JPA `@Version` optimistic locking for live operator edits; Flyway as sole schema owner (`ddl-auto: validate`). |
-| **Durable Idempotent Kafka Auditing** | `OutboxPublisher`, `OutboxRepository`, `AuditEventConsumer`, `KafkaConfig` | Three-stage PostgreSQL transactional outbox (never holds DB locks across Kafka network I/O) + `ON CONFLICT (event_id) DO NOTHING` consumer + Dead-Letter Topic (`shiprule.audit.events.DLT`). |
-| **Multi-Servlet Defense-in-Depth Security** | `SecurityConfig`, `DevSecurityConfig`, `ProductionSecurityIT` | Stateless RS256 OAuth2 JWT + scopes on both `/api/**` and `/ws/**` (no SOAP bypass) + session login, `ROLE_CLERK` / `ROLE_ADMIN` separation, and CSRF on browser forms. |
-| **Zero-Framework Material 3 UI** | `static/css/shiprule.css`, `templates/clerk/index.html`, `templates/admin/*.html` | Clean, offline-capable Material Design 3 server-rendered HTML/CSS with zero JS frameworks, zero third-party CDNs, WCAG AA+ contrast, and automatic `th:text` XSS escaping. |
+| **Shared REST + Legacy SOAP Core** | `PricingService`, `BillableWeightCalculator`, `RateQuoteController`, `RateComparisonController`, `RateQuoteEndpoint`, `xsd/rates.xsd` | Legacy XML/SOAP (`/ws`) and modern JSON REST (`/api/v1/rates/quote` & `/compare`) share one exact pricing + dimensional-weight core with strict Jackson scalar typing and standardized SOAP validation faults. |
+| **Smart Counter + Deterministic HAZMAT Policy** | `PolicyScreener`, `ServiceEligibilityEvaluator`, `ClerkController`, `ClerkSessionPreviewStore`, `DeterministicIntakeParser` | Bounded AI is strictly optional; pure Java enforces air-eligibility rules, atomic preview reservations (`AVAILABLE → RESERVED → CONSUMED/AVAILABLE`), and double-negation-safe hazard screening. |
+| **Dual Persistence (`JdbcTemplate` + JPA `@Version`)** | `RateLookupJdbcRepository` (`FOR SHARE`), `PostalZoneJdbcRepository`, `RateRuleService`, `RateRuleSimulationService`, `db/migration/V1..V7` | Explicit parameterized SQL for pricing lookups, JPA `@Version` optimistic locking + no-op detection + zero-write What-If Simulator for rate edits, and Flyway as sole schema owner (`ddl-auto: validate`). |
+| **Transactional Outbox + Kafka + Operator Replay** | `OutboxPublisher`, `OutboxRepository`, `OutboxOperationsService`, `AdminOutboxController`, `AuditEventConsumer`, `KafkaConfig` | Three-stage PostgreSQL outbox with PostgreSQL-clock leases (`FOR UPDATE SKIP LOCKED`), idempotent `ON CONFLICT (event_id) DO NOTHING` consumer, Dead-Letter Topic (`*.DLT`), and audited `FAILED` event replay. |
+| **Defense-in-Depth Security & Strict CSP** | `SecurityConfig`, `DevSecurityConfig`, `SecurityHeaders`, `ProductionSecurityIT`, `TemplateStrictCspGuardTest` | Stateless RS256 OAuth2 JWT + scopes on `/api/**` and `/ws/**` (fail-closed), session login + `ROLE_CLERK`/`ROLE_ADMIN` separation + CSRF, and strict zero-`unsafe-inline` CSP verified at build time. |
+| **Zero-Framework Material 3 Light/Dark UI** | `static/css/shiprule.css`, `static/js/theme.js`, `templates/clerk/index.html`, `templates/admin/*.html` | Accessible, offline-capable Material Design 3 Light & Dark Mode with WCAG AA+ contrast, zero external CDNs, zero JS frameworks, and automatic `th:text` XSS escaping. |
 
 ---
 
@@ -27,14 +83,14 @@ If you are reviewing this repository for a **USPS Software Programmer / IT-19 / 
 
 ```mermaid
 flowchart LR
-    REST["REST API<br/>POST /api/v1/rates/quote<br/>OpenAPI / RFC 9457"] --> PS["PricingService<br/>(Shared Domain Core)"]
+    REST["REST API<br/>POST /api/v1/rates/quote & /compare<br/>OpenAPI / RFC 9457"] --> PS["PricingService + BillableWeightCalculator<br/>(Shared Domain Core)"]
     SOAP["Legacy SOAP API<br/>POST /ws + /ws/rates.wsdl<br/>XSD Validated"] --> PS
-    AI["Bounded Spring AI<br/>POST /api/v1/shipments/normalize"] --> VAL["ShipmentValidator<br/>(Syntax & Completeness)"]
-    ADMIN["Thymeleaf Ops Console<br/>/admin/rules, /reviews, /audit<br/>CSRF + Optimistic Locking"] --> JPA["Spring Data JPA<br/>(@Version CRUD)"]
+    CLERK["Smart Counter UI (/clerk)<br/>Atomic Preview Lock + PolicyScreener"] --> PS
+    ADMIN["Admin Ops Console<br/>/admin/rules (Simulator), /reviews, /outbox, /audit<br/>CSRF + @Version + Strict CSP"] --> JPA["Spring Data JPA<br/>(@Version CRUD)"]
 
-    PS --> JDBC["JdbcTemplate<br/>(Read-Only Projections)"]
-    VAL -- "Low confidence / invalid / AI error" --> MR["ManualReviewService<br/>(HTTP 202 After DB Commit)"]
-    MR --> PG[("PostgreSQL 16<br/>Flyway Schema Owner")]
+    PS --> JDBC["JdbcTemplate<br/>(Read Projections & FOR SHARE)"]
+    CLERK -- "Escalation / Ambiguous HAZMAT" --> MR["ManualReviewService<br/>(HTTP 202 / Queue)"]
+    MR --> PG[("PostgreSQL 16<br/>Flyway V1–V7")]
     JDBC --> PG
     JPA --> PG
 
@@ -42,53 +98,11 @@ flowchart LR
     JPA --> OUTBOX
     MR --> OUTBOX
     OUTBOX --> PUB["OutboxPublisher<br/>(Claim TX -> Send -> Finalize TX)"]
+    ADMIN -- "Atomic Replay (FAILED -> PENDING)" --> OUTBOX
     PUB --> KAFKA[["Apache Kafka (KRaft)<br/>shiprule.audit.events"]]
     KAFKA --> CONS["AuditEventConsumer<br/>(Idempotent ON CONFLICT + DLT)"]
     CONS --> PG
 ```
-
----
-
-## Live Proof Run (Screenshots)
-
-Captured directly from a local 2-command boot (`docker compose up -d --wait` + `mvn spring-boot:run -Dspring-boot.run.profiles=dev`) against live PostgreSQL 16 and Apache Kafka (KRaft):
-
-### 1. Smart Counter (`/clerk`) — Bounded AI Fallback, HAZMAT Screening & Side-by-Side Live Rates
-*Boston `02108` -> Los Angeles `90001` (Zone 8, 32 oz) with a spare lithium-ion battery: deterministic policy blocks both air-eligible Priority services (`RESTRICTED`) and requires clerk surface-handling confirmation on Ground Advantage (`$16.50`), with zero unsolicited DB/audit writes during preview.*
-
-![Smart Counter Lithium Policy and Rate Comparison](docs/screenshots/clerk-lithium-policy.png)
-
-### 2. Issued Official Quote Receipt (`/clerk`)
-*Server-side issuance re-screens hazards, verifies previewed rule version/zone/total parity, consumes the single-use preview token, and emits an auditable receipt with a traceable `X-Correlation-Id`.*
-
-![Issued ShipRule Quote Receipt](docs/screenshots/clerk-quote-receipt.png)
-
-### 3. Manual Review Queue (`/admin/reviews`)
-*Ambiguous or operator-escalated shipments are queued with structured evidence and optimistic locking (`v0`) for supervisor approval or rejection.*
-
-![Manual Review Queue](docs/screenshots/admin-reviews.png)
-
-### 4. Live Rate Rules Console (`/admin/rules`) & Kafka Audit Log (`/admin/audit`)
-*Live zero-redeploy rate editing with `@Version` concurrency checks, paired with Kafka-consumed PostgreSQL JSONB audit trails storing PII-redacted review hashes (`payloadSha256`) and full historical pricing snapshots.*
-
-| Live Rate Rules Console | Kafka-Consumed JSONB Audit Trail |
-|---|---|
-| ![Rate Rules Console](docs/screenshots/admin-rules.png) | ![Kafka Audit Log](docs/screenshots/admin-audit.png) |
-
----
-
-## Why These Engineering Choices Matter (Enterprise Alignment)
-
-| Capability | Implementation in ShipRule Engine | Real-World Enterprise Problem Solved |
-|---|---|---|
-| **Strangler-Fig Dual APIs** | REST (`/api/v1/rates/quote`) and SOAP (`/ws`, XSD-validated, auto-WSDL at `/ws/rates.wsdl`) delegate to the exact same `PricingService`, with `accept-float-as-int=false` preserving strict whole-ounce parity. | Supports legacy XML/SOAP consumers alongside modern JSON/OpenAPI clients without duplicating business rules or diverging on edge inputs. |
-| **Dual Persistence Pattern** | Parameterized `JdbcTemplate` read-only projections for rate/zone lookup; Spring Data JPA with `@Version` for admin rate rules and manual review workflows, plus atomic lease-token `UPDATE` queries for outbox state transitions. | Keeps pricing lookups explicit and lightweight while preventing lost updates on concurrent edits and outbox lease reclaims. |
-| **Explainable Zone Pricing** | Flyway-seeded ZIP3 `postal_zones` lookup table (Zones 1–8, preserving leading zeros like `021`), checked `long` arithmetic (`Math.multiplyExact`/`addExact`), and itemized breakdown. | Prevents silent integer overflow, avoids inaccurate numeric ZIP subtraction, and produces explainable customer quotes. |
-| **Historical Quote Reproducibility** | Every `QUOTE_ISSUED` audit event records a pricing snapshot (`baseRateCents`, `perOunceCents`, `perZoneCents`, `ruleVersion`, `postalZone`, `totalCents`). | Operators can reconstruct why a historical quote was priced a certain way even after rate rules change later. |
-| **Concurrent Edit Protection** | JPA `@Version` plus hidden form version checks on `/admin/rules` and `/admin/reviews`, rejecting stale updates cleanly while recording before/after audit diffs on committed updates. | Prevents two operators from silently overwriting each other's rate or review decisions. |
-| **Durable Idempotent Auditing** | Three-stage PostgreSQL transactional outbox (short claim TX -> Kafka send outside DB lock -> finalize TX with exponential backoff) + idempotent consumer (`ON CONFLICT (event_id) DO NOTHING`) + dead-letter topic (`shiprule.audit.events.DLT`). | Eliminates dual-write audit loss without holding DB locks across network I/O, retries transient PostgreSQL outages without dropping offsets, and routes malformed payloads to DLT. |
-| **Bounded AI Guardrails** | Explicit Spring AI wiring (`UnavailableShipmentNormalizer` when AI is disabled or `OPENAI_API_KEY` is blank; `maxAttempts=1` + explicit HTTP timeouts when enabled); external calls stay outside DB transactions; post-AI syntax/state/ZIP/metadata validation; PII-minimized audit events; `202 Accepted` only after DB commit (`503` if DB is down). | Prevents multi-minute AI retries or missing keys from crashing requests, catches missing/malformed AI outputs, and avoids spreading raw customer addresses or operator notes into Kafka audit logs. |
-| **Defense-in-Depth Security** | Production dual `SecurityFilterChain`: stateless OAuth2 JWT with scopes on `/api/**` and `/ws/**` (no SOAP auth bypass) + session login + `ROLE_ADMIN` + CSRF on `/admin/**`; fails fast if `dev` and `prod` are combined or `SHIPRULE_ADMIN_PASSWORD` is missing in `prod`. | Matches real browser vs machine-to-machine authentication models instead of forcing bearer tokens onto HTML forms. |
 
 ---
 
@@ -98,35 +112,52 @@ Captured directly from a local 2-command boot (`docker compose up -d --wait` + `
 * **Java 21** (e.g., Eclipse Temurin 21)
 * **Apache Maven 3.9+**
 * **Docker Desktop / Docker Engine** with Compose v2
-* *(Optional for pretty-printing walkthrough output)* `jq`
 
 ### Boot the Entire Stack
 ```bash
 # 1. Start PostgreSQL 16 and single-node KRaft Apache Kafka (no ZooKeeper) and wait for healthchecks
 docker compose up -d --wait
 
-# 2. Boot ShipRule Engine in dev profile (Flyway migrates schema & seed data automatically)
+# 2. Boot ShipRule Engine in dev profile (Flyway migrates V1–V7 schema & seed data automatically)
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-Once started (bound to `127.0.0.1:8080` in `dev` profile):
-* **Smart Counter Workbench (Bounded AI + HAZMAT Screening + Live Rate Comparison):** `http://127.0.0.1:8080/clerk`
-* **Admin Operations Console:** `http://127.0.0.1:8080/admin/rules` (also `/admin/reviews` and `/admin/audit`)
+Once started (bound strictly to `127.0.0.1:8080` in `dev` profile):
+* **Smart Counter Workbench (Light & Dark Mode):** `http://127.0.0.1:8080/clerk`
+* **Admin Rate Rules & What-If Simulator:** `http://127.0.0.1:8080/admin/rules`
+* **Manual Review Queue:** `http://127.0.0.1:8080/admin/reviews`
+* **Audit Outbox Reliability Monitor:** `http://127.0.0.1:8080/admin/outbox`
+* **Kafka Audit Log:** `http://127.0.0.1:8080/admin/audit`
 * **Swagger / OpenAPI UI:** `http://127.0.0.1:8080/swagger-ui.html`
-* **Auto-Generated SOAP WSDL:** `http://127.0.0.1:8080/ws/rates.wsdl`
-* **Actuator Health:** `http://127.0.0.1:8080/actuator/health`
+* **Legacy SOAP WSDL:** `http://127.0.0.1:8080/ws/rates.wsdl`
 
-*(Optional)* To test live OpenAI normalization instead of the automatic manual-review fallback:
+*(Optional)* AI extraction is disabled by default so ambient API keys are never used accidentally. To opt in explicitly:
 ```bash
+export SHIPRULE_AI_ENABLED="true"
 export OPENAI_API_KEY="sk-..."
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
 ---
 
-## 5-Minute Walkthrough (`curl` Examples)
+## 5-Minute API Walkthrough (`curl` Examples)
 
-### 1. Modern REST Quote (Boston `02108` -> Los Angeles `90001`, Zone 8)
+### 1. Side-by-Side Rate Comparison with Dimensional Weight & Policy Screening (Zero DB Writes)
+```bash
+curl -s -X POST http://127.0.0.1:8080/api/v1/rates/compare \
+  -H "Content-Type: application/json" \
+  -d '{
+    "originZip": "02108",
+    "destinationZip": "90001",
+    "weightOz": 32,
+    "lengthIn": 24,
+    "widthIn": 18,
+    "heightIn": 12,
+    "contentsDescription": "Foam pillows and a spare lithium-ion battery"
+  }' | jq .
+```
+
+### 2. Modern REST Quote (Boston `02108` -> Los Angeles `90001`, Zone 8)
 ```bash
 curl -s -X POST http://127.0.0.1:8080/api/v1/rates/quote \
   -H "Content-Type: application/json" \
@@ -139,7 +170,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/rates/quote \
   }' | jq .
 ```
 
-### 2. Legacy SOAP Quote (Identical Pricing Breakdown)
+### 3. Legacy SOAP Quote (Identical Pricing Breakdown & Optional Dimensions)
 ```bash
 curl -s -X POST http://127.0.0.1:8080/ws \
   -H "Content-Type: text/xml; charset=utf-8" \
@@ -149,15 +180,18 @@ curl -s -X POST http://127.0.0.1:8080/ws \
         <soapenv:Body>
           <rates:GetRateQuoteRequest>
             <rates:serviceCode>GROUND_ADVANTAGE</rates:serviceCode>
-            <rates:weightOz>16</rates:weightOz>
+            <rates:weightOz>32</rates:weightOz>
             <rates:originZip>02108</rates:originZip>
             <rates:destinationZip>90001</rates:destinationZip>
+            <rates:lengthIn>24</rates:lengthIn>
+            <rates:widthIn>18</rates:widthIn>
+            <rates:heightIn>12</rates:heightIn>
           </rates:GetRateQuoteRequest>
         </soapenv:Body>
       </soapenv:Envelope>'
 ```
 
-### 3. Bounded Spring AI Normalization (No API Key Required -> HTTP `202 Accepted`)
+### 4. Bounded AI Normalization (Offline Safe Fallback -> HTTP `202 Accepted`)
 ```bash
 curl -i -X POST http://127.0.0.1:8080/api/v1/shipments/normalize \
   -H "Content-Type: application/json" \
@@ -166,54 +200,43 @@ curl -i -X POST http://127.0.0.1:8080/api/v1/shipments/normalize \
     "rawText": "Ship to Jane Doe, 123 Oak St Apt 4B, Boston MA 02108 - 2 cotton t-shirts gift"
   }'
 ```
-Without `OPENAI_API_KEY`, `UnavailableShipmentNormalizer` triggers fallback persistence to `manual_review_queue`, emits a PII-minimized `MANUAL_REVIEW_QUEUED` audit event (`payloadSha256`, no raw address text), and returns `202 Accepted`. Open `http://127.0.0.1:8080/admin/reviews` to approve or reject it.
-
-### 4. Error Contract Check (RFC 9457 Problem Details)
-```bash
-# Inactive legacy service -> HTTP 422 SERVICE_INACTIVE
-curl -s -X POST http://127.0.0.1:8080/api/v1/rates/quote \
-  -H "Content-Type: application/json" \
-  -d '{"serviceCode":"FIRST_CLASS_PACKAGE_LEGACY","weightOz":8,"originZip":"10001","destinationZip":"90001"}' | jq .
-```
 
 ---
 
 ## Testing & Verification
 
-Two test tiers are configured via Maven Surefire (`*Test.java`) and Failsafe (`*IT.java`):
+Two automated test tiers are configured via Maven Surefire (`*Test.java`) and Failsafe (`*IT.java`) — **91 automated tests** covering domain math, policy screening, strict JSON/CSP rules, concurrency, expired-lease reclamation, outbox replay, and real RS256 OIDC/JWKS security:
 
 ```bash
-# Fast unit, MockMvc, SOAP mapping, Kafka consumer, and Spring Security tests (no Docker required)
-mvn test
+# Fast unit, MockMvc, SOAP mapping, strict CSP, and Spring Security tests (no Docker required)
+mvn -B -ntp test
 
-# Full suite including Testcontainers PostgreSQL 16 + Apache Kafka KRaft end-to-end IT
-mvn verify
+# Full suite including Testcontainers PostgreSQL 16 + Apache Kafka KRaft end-to-end ITs
+mvn -B -ntp verify
 ```
 
 ---
 
-## Operational Failure Modes & Design Trade-offs
+## Operational Failure Modes & Honest Design Trade-offs
 
 | Scenario | Observed System Behavior |
 |---|---|
-| **Kafka temporarily unavailable** | Business writes and quotes still commit cleanly; events are claimed into `PROCESSING` with a per-batch lease token (`batch-size: 10`, `lease-seconds: 180` > max batch send budget), retried via `PENDING` with exponential backoff (up to `shiprule.outbox.max-retries`, default 5), and expired leases are automatically reclaimed. Events exceeding the retry budget transition to `FAILED` (tracked via `shiprule.audit.outbox.failed`) for operator replay. |
-| **PostgreSQL temporarily unavailable during Kafka consumption** | `DefaultErrorHandler` applies delayed unlimited retries (`5s`) for transient DB exceptions rather than advancing offsets and losing audit rows. |
-| **Malformed/unsupported Kafka message** | `AuditEventConsumer` rejects invalid envelopes with `InvalidAuditEventException` and `DeadLetterPublishingRecoverer` routes them immediately to `shiprule.audit.events.DLT`. |
-| **Duplicate Kafka redelivery** | `AuditLogJdbcRepository` executes `INSERT INTO audit_log ... ON CONFLICT (event_id) DO NOTHING`, preserving single-row cardinality per `event_id`. |
-| **AI disabled, missing key, invalid key, or provider timeout** | Disabled AI or blank `OPENAI_API_KEY` selects `UnavailableShipmentNormalizer` at startup; non-blank invalid keys or timeouts fail fast (`maxAttempts=1`, 5s connect / 15s read timeout), persist to `manual_review_queue`, and return HTTP `202 Accepted` (or `503` if PostgreSQL itself is unavailable). |
-| **Plausible AI hallucination** | `ShipmentValidator` enforces required fields, valid 2-letter US state/territory codes, 5-digit/ZIP+4 syntax, and explicit non-null confidence/review metadata; it does not verify physical USPS address deliverability. |
-| **Two operators edit the same rate rule or review** | Hidden `version` + JPA `@Version` rejects the stale submission with a reload message and preserves the first committed change. |
-| **Unsupported ZIP3 corridor** | Returns HTTP `422 Unprocessable Entity` (`UNSUPPORTED_ROUTE`) on REST and a SOAP Client Fault with `<errorCode>UNSUPPORTED_ROUTE</errorCode>` on `/ws`. |
+| **Kafka temporarily unavailable** | Business writes still commit cleanly in PostgreSQL; outbox rows are claimed via `FOR UPDATE SKIP LOCKED` using PostgreSQL `CURRENT_TIMESTAMP` leases (`batch-size: 10`, `lease-seconds: 240`), retried with database-clock exponential backoff (up to 5 attempts), and expired leases are reclaimed automatically. Events exhausting retries transition to `FAILED` and can be atomically replayed by an administrator on `/admin/outbox` with a mandatory operational reason and separate `OUTBOX_REPLAY_REQUESTED` audit event. |
+| **PostgreSQL temporarily unavailable during Kafka consumption** | `DefaultErrorHandler` applies delayed unlimited retries (`5s`) for transient DB exceptions rather than advancing consumer offsets and losing audit rows. |
+| **Malformed/oversized Kafka message** | `AuditEventConsumer` enforces envelope & DB length invariants before JDBC insert and routes permanently invalid payloads immediately to `shiprule.audit.events.DLT`. |
+| **Duplicate Kafka redelivery or operator replay** | `AuditLogJdbcRepository` executes `INSERT INTO audit_log ... ON CONFLICT (event_id) DO NOTHING`, guaranteeing single-row cardinality per `event_id` (at-least-once delivery with idempotent persistence). |
+| **Two operators edit the same rate rule or review** | Hidden `version` + JPA `@Version` rejects stale submissions cleanly; identical saves are detected as no-ops without bumping version or invalidating active clerk previews. |
+| **Clerk clicks Issue Quote twice or forgets a checkbox** | `ClerkSessionPreviewStore` uses atomic session-mutex reservations (`AVAILABLE → RESERVED → CONSUMED`): concurrent double-clicks issue at most one quote, while recoverable checkbox errors release the lock and preserve the exact immutable preview. |
+| **AI disabled, unconfigured, or timed out** | Fails fast (`maxAttempts=1`, 5s connect / 15s read timeout), falls back to deterministic parsing or `manual_review_queue` (`202 Accepted` after DB commit), and keeps customer addresses/notes out of Kafka audit events. |
 
 ---
 
 ## Production Security Configuration
 
 When running with `--spring.profiles.active=prod`:
-* Set `OAUTH2_ISSUER_URI` (and optional `OAUTH2_AUDIENCE`, default `shiprule-engine`) for JWT validation on `/api/**` and `/ws/**`.
-  * `/api/v1/rates/**` and `/ws/**` require `SCOPE_rates:read`.
-  * `/api/v1/shipments/**` requires `SCOPE_shipments:write`.
+* Explicitly configure `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` (no local dev credential defaults are inherited in `prod`).
+* Set `OAUTH2_ISSUER_URI` (and optional `OAUTH2_AUDIENCE`, default `shiprule-engine`) for stateless RS256 JWT validation on `/api/**` and `/ws/**` (`SCOPE_rates:read` for quote/compare/SOAP; `SCOPE_shipments:write` for normalize; unknown API routes fail closed with `denyAll()`).
 * Set `SHIPRULE_ADMIN_USERNAME` and `SHIPRULE_ADMIN_PASSWORD` (startup fails fast if blank in `prod`) for session-authenticated `ROLE_ADMIN` access to `/clerk`, `/admin/**`, `/actuator/info`, and `/actuator/metrics`.
 * *(Optional)* Set both `SHIPRULE_CLERK_USERNAME` and `SHIPRULE_CLERK_PASSWORD` to provision a `ROLE_CLERK` account scoped exclusively to `/clerk` (blocked from `/admin/**`).
+* Browser routes enforce CSRF protection, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and a strict zero-`unsafe-inline` `Content-Security-Policy`.
 * `/actuator/health` remains publicly reachable with details hidden (`show-details: never`) for liveness/readiness probes.
-* Never activate `dev` and `prod` simultaneously (`SecurityConfig` fails startup immediately if both are active).

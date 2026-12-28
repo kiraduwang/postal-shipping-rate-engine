@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/navigation :: head('Outbox Monitor')}"></head>
+<body>
+<div th:replace="~{fragments/navigation :: navbar('outbox')}"></div>
+
+<main id="main-content" class="page-container">
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">Audit Outbox Reliability Monitor</h1>
+            <p class="page-subtitle">
+                Inspect PostgreSQL transactional outbox delivery to Apache Kafka and atomically replay terminally <span class="mono">FAILED</span> events while preserving original event IDs and payloads.
+            </p>
+        </div>
+    </header>
+
+    <div th:replace="~{fragments/navigation :: flashMessages}"></div>
+
+    <!-- 5-Card Outbox Telemetry Strip -->
+    <section class="kpi-grid-5" aria-label="Outbox queue health summary">
+        <div class="kpi-card">
+            <div class="kpi-label">Pending</div>
+            <div class="kpi-value kpi-value-warning numeric" th:text="${summary.pendingCount()}">0</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Processing</div>
+            <div class="kpi-value kpi-value-primary numeric" th:text="${summary.processingCount()}">0</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Published</div>
+            <div class="kpi-value kpi-value-success numeric" th:text="${summary.publishedCount()}">12</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Failed (Needs Replay)</div>
+            <div class="kpi-value kpi-value-error numeric" th:text="${summary.failedCount()}">0</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Oldest Pending Age</div>
+            <div class="kpi-value numeric"
+                 th:text="${summary.oldestPendingAgeSeconds() != null} ? (${summary.oldestPendingAgeSeconds()} + 's') : 'Clear'">Clear</div>
+        </div>
+    </section>
+
+    <!-- Status Filter Chips -->
+    <div class="chip-row" aria-label="Filter outbox events by delivery status">
+        <a th:href="@{/admin/outbox}"
+           class="filter-chip"
+           th:classappend="${selectedStatus == null} ? ' active' : ''"
+           th:attr="aria-current=${selectedStatus == null} ? 'true' : null">All Events</a>
+        <a th:each="st : ${statuses}"
+           th:href="@{/admin/outbox(status=${st})}"
+           class="filter-chip"
+           th:classappend="${selectedStatus == st} ? ' active' : ''"
+           th:attr="aria-current=${selectedStatus == st} ? 'true' : null"
+           th:text="${st}">FAILED</a>
+    </div>
+
+    <div th:if="${eventPage.empty}" class="flash-banner flash-info" role="status">
+        No outbox records match the selected status filter.
+    </div>
+
+    <section th:unless="${eventPage.empty}" class="surface-card-elevated">
+        <div class="scroll-region" tabindex="0" aria-label="Scrollable outbox delivery table">
+            <table class="matrix-table">
+                <caption class="visually-hidden">Transactional audit outbox delivery records and operator replay actions</caption>
+                <thead>
+                <tr>
+                    <th scope="col">Status</th>
+                    <th scope="col">Event &amp; Aggregate</th>
+                    <th scope="col">Attempts &amp; Replays</th>
+                    <th scope="col">Timestamps (UTC)</th>
+                    <th scope="col">Diagnostics / Operator Replay</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="evt : ${eventPage.content}">
+                    <td>
+                        <span class="chip mono"
+                              th:classappend="${evt.status.name() == 'PUBLISHED'} ? ' chip-success' : (${evt.status.name() == 'FAILED'} ? ' chip-error' : (${evt.status.name() == 'PROCESSING'} ? ' chip-info' : ' chip-warning'))"
+                              th:text="${evt.status.name()}">PUBLISHED</span>
+                    </td>
+                    <td class="actor-cell">
+                        <div class="actor-name mono" th:text="${evt.eventType}">QUOTE_ISSUED</div>
+                        <div class="mono aggregate-id" th:text="${evt.eventId}">uuid</div>
+                        <div class="mono aggregate-id" th:text="'Aggregate: ' + ${evt.aggregateId} + ' · Corr: ' + ${evt.correlationId}">agg</div>
+                    </td>
+                    <td class="numeric">
+                        <div th:text="'Retries: ' + ${evt.retryCount}">Retries: 0</div>
+                        <div class="field-hint" th:text="'Replays: ' + ${evt.replayCount}">Replays: 0</div>
+                        <div class="field-hint mono" th:if="${evt.lastReplayedBy != null}"
+                             th:text="'By ' + ${evt.lastReplayedBy}">By admin</div>
+                    </td>
+                    <td class="mono timeline-cell">
+                        <div th:text="'Created: ' + ${evt.createdAt}">Created</div>
+                        <div class="aggregate-id" th:if="${evt.publishedAt != null}" th:text="'Published: ' + ${evt.publishedAt}">Published</div>
+                        <div class="aggregate-id" th:if="${evt.nextAttemptAt != null}" th:text="'Next try: ' + ${evt.nextAttemptAt}">Next</div>
+                    </td>
+                    <td class="payload-cell">
+                        <div th:if="${evt.lastError != null}" class="field-error" th:text="${evt.lastError}">Error</div>
+                        <form th:if="${evt.status.name() == 'FAILED'}"
+                              th:action="@{/admin/outbox/{eventId}/replay(eventId=${evt.eventId})}"
+                              method="post"
+                              class="replay-form">
+                            <input type="hidden" name="status" th:if="${selectedStatus != null}" th:value="${selectedStatus.name()}">
+                            <input type="hidden" name="page" th:value="${eventPage.number}">
+                            <label class="visually-hidden" th:for="'replay-reason-' + ${evt.id}">Replay reason</label>
+                            <input type="text" required maxlength="250" class="input replay-input"
+                                   th:id="'replay-reason-' + ${evt.id}" name="reason"
+                                   placeholder="Reason (e.g., Kafka broker recovered)">
+                            <button type="submit" class="btn btn-warning btn-sm"
+                                    th:attr="aria-label='Replay failed outbox event ' + ${evt.eventId}">
+                                Replay Event
+                            </button>
+                        </form>
+                        <span th:if="${evt.status.name() != 'FAILED' and evt.lastError == null}" class="field-hint">
+                            Delivered / Healthy
+                        </span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <nav th:if="${eventPage.totalPages > 1}" class="pagination-bar" aria-label="Outbox monitor pagination">
+        <a class="btn btn-outline btn-sm"
+           th:if="${!eventPage.first}"
+           th:href="@{/admin/outbox(status=${selectedStatus}, page=${eventPage.number - 1})}">← Previous</a>
+        <span class="field-hint numeric"
+              th:text="'Page ' + (${eventPage.number} + 1) + ' of ' + ${eventPage.totalPages}">Page 1</span>
+        <a class="btn btn-outline btn-sm"
+           th:if="${!eventPage.last and eventPage.number < 1000}"
+           th:href="@{/admin/outbox(status=${selectedStatus}, page=${eventPage.number + 1})}">Next →</a>
+    </nav>
+</main>
+</body>
+</html>

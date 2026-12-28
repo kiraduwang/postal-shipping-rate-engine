@@ -9,7 +9,7 @@
         <div>
             <h1 class="page-title">Smart Counter</h1>
             <p class="page-subtitle">
-                Turn natural-language parcel details into compliance-screened, zone-priced, auditable shipping quotes.
+                Turn natural-language parcel details into compliance-screened, dimensional-weight-checked, zone-priced, auditable shipping quotes.
             </p>
         </div>
     </header>
@@ -17,9 +17,10 @@
     <!-- Preset M3 Filter Chips -->
     <div class="chip-row" aria-label="Sample shipment scenarios">
         <a th:each="sample : ${samples}"
-           th:href="@{/clerk(sample=${sample.param()})}"
+           th:href="@{/clerk(sample=${sample.key()})}"
            class="filter-chip"
-           th:classappend="${activeSample == sample.param()} ? ' active' : ''">
+           th:classappend="${activeSample == sample.key()} ? ' active' : ''"
+           th:aria-current="${activeSample == sample.key()} ? 'true' : null">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
             </svg>
@@ -37,34 +38,44 @@
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true">
                         <polyline points="20 6 9 17 4 12"/>
                     </svg>
-                    <h2 id="receipt-heading" style="color:#D5F5E5; font-size:13px; font-weight:700; letter-spacing:0.06em;">
+                    <h2 id="receipt-heading" class="receipt-heading-text">
                         Issued ShipRule Quote Receipt
                     </h2>
                 </div>
                 <div class="receipt-amount money"
-                     th:text="'$' + ${#numbers.formatDecimal(issuedReceipt.quote().totalCents() / 100.0, 1, 2)} + ' ' + ${issuedReceipt.quote().currency()}">$16.50 USD</div>
+                     th:text="${@moneyFormatter.usd(issuedReceipt.quote().totalCents())} + ' ' + ${issuedReceipt.quote().currency()}">$16.50 USD</div>
             </div>
-            <div class="stack-sm" style="align-items:flex-end;">
-                <span class="receipt-service-tag mono" th:text="${issuedReceipt.quote().serviceCode()} + ' · v' + ${issuedReceipt.quote().ruleVersion()}">GROUND_ADVANTAGE · v0</span>
-                <span th:if="${issuedReceipt.surfaceHandlingConfirmed()}" class="chip chip-warning">Surface Handling Confirmed</span>
+            <div class="stack-sm stack-end">
+                <span class="receipt-service-tag mono"
+                      th:text="${issuedReceipt.quote().serviceCode()} + ' · v' + ${issuedReceipt.quote().ruleVersion()}">GROUND_ADVANTAGE · v0</span>
+                <span th:if="${issuedReceipt.quote().dimensionalPricingApplied()}" class="chip chip-info">
+                    Dimensional Weight Applied
+                </span>
+                <span th:if="${issuedReceipt.surfaceHandlingConfirmed()}" class="chip chip-warning">
+                    Surface Handling Confirmed
+                </span>
             </div>
         </div>
 
         <div class="receipt-route-bar">
-            <span class="mono" style="font-weight:700;" th:text="${issuedReceipt.originZip()} + ' → ' + ${issuedReceipt.destinationZip()}">02108 → 90001</span>
+            <span class="mono receipt-route-bold" th:text="${issuedReceipt.originZip()} + ' → ' + ${issuedReceipt.destinationZip()}">02108 → 90001</span>
             <span>·</span>
             <span th:text="'Postal Zone ' + ${issuedReceipt.quote().postalZone()}">Postal Zone 8</span>
             <span>·</span>
-            <span class="numeric" th:text="${issuedReceipt.quote().weightOz()} + ' oz'">32 oz</span>
+            <span class="numeric"
+                  th:text="${issuedReceipt.quote().dimensionalPricingApplied()} ? ('Actual ' + ${issuedReceipt.quote().weightOz()} + ' oz → Billable ' + ${issuedReceipt.quote().billableWeightOz()} + ' oz (Dim)') : (${issuedReceipt.quote().weightOz()} + ' oz')">32 oz</span>
+            <span th:if="${issuedReceipt.dimensions() != null}">·</span>
+            <span th:if="${issuedReceipt.dimensions() != null}" class="mono"
+                  th:text="${issuedReceipt.dimensions().lengthIn()} + '×' + ${issuedReceipt.dimensions().widthIn()} + '×' + ${issuedReceipt.dimensions().heightIn()} + ' in'">24×18×12 in</span>
             <span>·</span>
             <span class="money"
-                  th:text="'Base $' + ${#numbers.formatDecimal(issuedReceipt.quote().baseRateCents() / 100.0, 1, 2)} + ' + Weight $' + ${#numbers.formatDecimal(issuedReceipt.quote().weightChargeCents() / 100.0, 1, 2)} + ' + Zone $' + ${#numbers.formatDecimal(issuedReceipt.quote().zoneSurchargeCents() / 100.0, 1, 2)}">Breakdown</span>
+                  th:text="'Base ' + ${@moneyFormatter.usd(issuedReceipt.quote().baseRateCents())} + ' + Weight ' + ${@moneyFormatter.usd(issuedReceipt.quote().weightChargeCents())} + ' + Zone ' + ${@moneyFormatter.usd(issuedReceipt.quote().zoneSurchargeCents())}">Breakdown</span>
         </div>
 
         <hr class="receipt-divider">
 
         <div class="receipt-footer">
-            <div class="stack-sm" style="gap:4px;">
+            <div class="stack-xs">
                 <div class="mono" th:text="'Quote ID: ' + ${issuedReceipt.quote().quoteId()}">Quote ID</div>
                 <div class="mono" th:text="'Correlation ID: ' + ${issuedReceipt.correlationId()}">Correlation ID</div>
             </div>
@@ -79,7 +90,7 @@
         <div>
             <strong>Queued for Human Review:</strong>
             Item <span class="mono" th:text="'#' + ${submittedReviewId}">#1</span>
-            <span style="margin-left:8px;" class="mono" th:text="'(' + ${submittedReviewCorrelationId} + ')'">(corr)</span>
+            <span class="mono inline-spacing-left" th:text="'(' + ${submittedReviewCorrelationId} + ')'">(corr)</span>
         </div>
         <a th:if="${canViewAdmin}" th:href="@{/admin/reviews(status='PENDING')}" class="btn btn-outline btn-sm">Open Review Queue →</a>
     </section>
@@ -96,41 +107,77 @@
                 <span class="chip chip-neutral">Illustrative USPS-inspired rates</span>
             </div>
             <div class="card-body">
-                <form th:action="@{/clerk/analyze}" th:object="${intakeForm}" method="post" class="stack-md">
+                <form th:action="@{/clerk/analyze}" th:object="${intakeForm}" method="post" class="stack-md" data-intake-form="true">
+                    <input type="hidden" th:field="*{pendingVerification}">
+
                     <div class="field">
                         <label for="rawIntakeText" class="field-label">Describe the shipment (natural language)</label>
                         <textarea id="rawIntakeText"
                                   th:field="*{rawIntakeText}"
                                   maxlength="4000"
                                   class="textarea"
-                                  placeholder="Priority 2 lb box from Boston 02108 to Jane Doe, 123 Oak St, Los Angeles CA 90001 - 2 cotton t-shirts and a spare lithium battery"></textarea>
+                                  th:attr="aria-invalid=${#fields.hasErrors('rawIntakeText')} ? 'true' : null"
+                                  placeholder="Priority 2 lb box 24x18x12 from Boston 02108 to Jane Doe, 123 Oak St, Los Angeles CA 90001 - 2 cotton t-shirts and a spare lithium battery"></textarea>
+                        <span class="field-error" th:if="${#fields.hasErrors('rawIntakeText')}" th:errors="*{rawIntakeText}">Error</span>
                         <span class="field-hint">
-                            Bounded AI assists field extraction when an API key is configured. Pricing and hazardous restrictions are always enforced deterministically in Java.
+                            Optional bounded AI assists field extraction when explicitly enabled. Pricing, dimensional weight, and hazardous rules always execute deterministically in Java.
                         </span>
                     </div>
 
                     <div class="field-grid-3">
                         <div class="field">
                             <label for="originZip" class="field-label">Origin ZIP</label>
-                            <input id="originZip" th:field="*{originZip}" type="text" class="input mono" placeholder="02108">
+                            <input id="originZip" th:field="*{originZip}" type="text" class="input mono" placeholder="02108"
+                                   th:attr="aria-invalid=${#fields.hasErrors('originZip')} ? 'true' : null">
+                            <span class="field-error" th:if="${#fields.hasErrors('originZip')}" th:errors="*{originZip}">Error</span>
                         </div>
                         <div class="field">
                             <label for="destinationZip" class="field-label">Destination ZIP</label>
-                            <input id="destinationZip" th:field="*{destinationZip}" type="text" class="input mono" placeholder="90001">
+                            <input id="destinationZip" th:field="*{destinationZip}" type="text" class="input mono" placeholder="90001"
+                                   th:attr="aria-invalid=${#fields.hasErrors('destinationZip')} ? 'true' : null">
+                            <span class="field-error" th:if="${#fields.hasErrors('destinationZip')}" th:errors="*{destinationZip}">Error</span>
                         </div>
                         <div class="field">
-                            <label for="weightOz" class="field-label">Weight (whole oz)</label>
-                            <input id="weightOz" th:field="*{weightOz}" type="number" min="1" max="16000" class="input numeric" placeholder="32">
+                            <label for="weightOz" class="field-label">Actual Weight (oz)</label>
+                            <input id="weightOz" th:field="*{weightOz}" type="number" min="1" max="16000" class="input numeric" placeholder="32"
+                                   th:attr="aria-invalid=${#fields.hasErrors('weightOz')} ? 'true' : null">
+                            <span class="field-error" th:if="${#fields.hasErrors('weightOz')}" th:errors="*{weightOz}">Error</span>
+                        </div>
+                    </div>
+
+                    <div class="dimensions-box">
+                        <div class="dimensions-box-header">
+                            <span class="field-label">Optional Box Dimensions (whole inches — Dimensional Weight)</span>
+                            <span class="field-hint">Active above 1,728 cu in (divisor 166)</span>
+                        </div>
+                        <div class="field-grid-3">
+                            <div class="field">
+                                <label for="lengthIn" class="field-label">Length (in)</label>
+                                <input id="lengthIn" th:field="*{lengthIn}" type="number" min="1" max="108" class="input numeric" placeholder="24"
+                                       th:attr="aria-invalid=${#fields.hasErrors('lengthIn')} ? 'true' : null">
+                            </div>
+                            <div class="field">
+                                <label for="widthIn" class="field-label">Width (in)</label>
+                                <input id="widthIn" th:field="*{widthIn}" type="number" min="1" max="108" class="input numeric" placeholder="18"
+                                       th:attr="aria-invalid=${#fields.hasErrors('widthIn')} ? 'true' : null">
+                            </div>
+                            <div class="field">
+                                <label for="heightIn" class="field-label">Height (in)</label>
+                                <input id="heightIn" th:field="*{heightIn}" type="number" min="1" max="108" class="input numeric" placeholder="12"
+                                       th:attr="aria-invalid=${#fields.hasErrors('heightIn')} ? 'true' : null">
+                            </div>
                         </div>
                     </div>
 
                     <div class="field">
                         <label for="contentsDescription" class="field-label">Declared contents / customs description</label>
                         <input id="contentsDescription" th:field="*{contentsDescription}" type="text" maxlength="1000"
-                               class="input" placeholder="e.g., 2 cotton t-shirts and a spare lithium-ion battery">
+                               class="input" placeholder="e.g., 2 cotton t-shirts and a spare lithium-ion battery"
+                               th:attr="aria-invalid=${#fields.hasErrors('contentsDescription')} ? 'true' : null">
+                        <span class="field-error" th:if="${#fields.hasErrors('contentsDescription')}" th:errors="*{contentsDescription}">Error</span>
                     </div>
 
-                    <div class="row-actions" style="padding-top:4px;">
+                    <div class="row-actions row-actions-spaced">
                         <button type="submit" class="btn btn-primary">Analyze Shipment →</button>
                         <button type="submit" th:formaction="@{/clerk/compare}" class="btn btn-tonal">Compare Rates Only</button>
                         <a th:href="@{/clerk}" class="btn btn-text">Reset</a>
@@ -147,8 +194,8 @@
                     <h2 id="policy-heading" class="card-title">Compliance &amp; Bounded AI</h2>
                 </div>
                 <span th:if="${analysis != null}" class="chip"
-                      th:classappend="${analysis.screening().prohibited()} ? ' chip-error' : (${analysis.screening().surfaceOnly() or analysis.screening().requiresManualReview()} ? ' chip-warning' : ' chip-success')"
-                      th:text="${analysis.screening().prohibited()} ? 'Prohibited' : (${analysis.screening().requiresManualReview()} ? 'Review Required' : (${analysis.screening().surfaceOnly()} ? 'Surface Only' : 'Clear'))">Clear</span>
+                      th:classappend="${analysis.screening().status().name() == 'PROHIBITED'} ? ' chip-error' : (${analysis.screening().status().name() == 'REVIEW_REQUIRED' or analysis.screening().status().name() == 'SURFACE_ONLY'} ? ' chip-warning' : (${analysis.screening().status().name() == 'ADVISORY'} ? ' chip-info' : (${analysis.screening().status().name() == 'NOT_SCREENED'} ? ' chip-neutral' : ' chip-success')))"
+                      th:text="${analysis.screening().status().name() == 'PROHIBITED'} ? 'Prohibited' : (${analysis.screening().status().name() == 'REVIEW_REQUIRED'} ? 'Review Required' : (${analysis.screening().status().name() == 'SURFACE_ONLY'} ? 'Surface Only' : (${analysis.screening().status().name() == 'ADVISORY'} ? 'Advisory' : (${analysis.screening().status().name() == 'NOT_SCREENED'} ? 'Not Screened' : 'Clear'))))">Clear</span>
             </div>
             <div class="card-body stack-md">
                 <div th:if="${analysis == null}" class="status-callout status-callout-neutral">
@@ -158,7 +205,11 @@
                 <div th:if="${analysis != null}" class="stack-md">
                     <!-- Hazard & Policy Findings First (Decision-First Hierarchy) -->
                     <div class="stack-sm">
-                        <div th:if="${analysis.screening().findings().isEmpty()}" class="status-callout status-callout-clear">
+                        <div th:if="${analysis.screening().status().name() == 'NOT_SCREENED' or !analysis.contentsDeclared()}" class="status-callout status-callout-warning">
+                            <strong>Contents not yet declared:</strong> Enter a declared contents description in Section 01 before issuing a Smart Counter quote.
+                        </div>
+
+                        <div th:if="${analysis.screening().status().name() == 'CLEAR' and analysis.contentsDeclared()}" class="status-callout status-callout-clear">
                             <strong>Clear for standard screening:</strong> No restricted hazardous keywords detected. Active domestic services are eligible subject to weight limits.
                         </div>
 
@@ -167,12 +218,12 @@
                              th:classappend="' severity-' + ${finding.severity().name()}"
                              role="status">
                             <div class="finding-header">
-                                <strong class="mono" style="font-size:13px;" th:text="${finding.category().name()}">LITHIUM_BATTERY</strong>
+                                <strong class="mono finding-category" th:text="${finding.category().name()}">LITHIUM_BATTERY</strong>
                                 <span class="chip"
                                       th:classappend="${finding.severity().name() == 'PROHIBITED'} ? ' chip-error' : (${finding.severity().name() == 'ADVISORY'} ? ' chip-info' : ' chip-warning')"
                                       th:text="${finding.severity().name()}">SURFACE_ONLY</span>
                             </div>
-                            <div style="font-size:13.5px;" th:text="${finding.message()}">Finding message</div>
+                            <div class="finding-message" th:text="${finding.message()}">Finding message</div>
                         </div>
                     </div>
 
@@ -186,32 +237,32 @@
                          th:text="${analysis.comparisonError()}">Route error</div>
 
                     <!-- Bounded AI Extraction Details -->
-                    <details class="disclosure" th:open="${analysis.aiStatus().name() != 'SKIPPED'}">
+                    <details class="disclosure" th:open="${analysis.aiStatus().name() != 'SKIPPED' or !analysis.extractionNotes().isEmpty()}">
                         <summary>
                             <span th:text="'Intake parser · ' + ${analysis.aiStatus().name()}">Intake parser</span>
                         </summary>
-                        <div style="margin-top:10px; font-size:13.5px; color:var(--text);">
+                        <div class="disclosure-body">
                             <p th:text="${analysis.aiBannerMessage()}">Status</p>
-                            <ul th:if="${!analysis.extractionNotes().isEmpty()}" style="margin:8px 0 0; padding-left:18px; color:var(--muted);">
+                            <ul th:if="${!analysis.extractionNotes().isEmpty()}" class="disclosure-notes">
                                 <li th:each="note : ${analysis.extractionNotes()}" th:text="${note}">Note</li>
                             </ul>
                         </div>
                     </details>
 
                     <!-- Server-Owned Manual Review Escalation -->
-                    <form th:action="@{/clerk/review}" method="post"
-                          style="padding-top:14px; border-top:1px solid var(--outline); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+                    <form th:action="@{/clerk/review}" method="post" class="escalation-bar">
                         <input type="hidden" name="analysisToken" th:value="${analysisToken}">
                         <span class="field-hint">Needs supervisor compliance verification?</span>
                         <button type="submit"
                                 class="btn btn-sm"
+                                data-snapshot-action="true"
                                 th:classappend="${analysis.suggestManualReview()} ? ' btn-warning' : ' btn-outline'">
                             Route to Manual Review Queue
                         </button>
                     </form>
                 </div>
 
-                <p class="field-hint" style="padding-top:10px; border-top:1px solid var(--outline);">
+                <p class="field-hint policy-disclaimer">
                     Illustrative keyword-based screening. ShipRule does not certify USPS mailability or replace official USPS Publication 52 verification.
                 </p>
             </div>
@@ -221,14 +272,15 @@
     <!-- 03. Elevated Locked Rate Comparison Matrix -->
     <section th:if="${analysis != null and analysis.comparison() != null}"
              class="surface-card-elevated matrix-wrap"
-             aria-labelledby="comparison-heading">
+             aria-labelledby="comparison-heading"
+             data-comparison-matrix="true">
         <div class="card-header">
             <div>
                 <div class="card-title-group">
                     <span class="card-step" aria-hidden="true">03</span>
                     <h2 id="comparison-heading" class="card-title">Locked Rate Comparison</h2>
                 </div>
-                <p class="field-hint" style="margin-top:4px;">
+                <p class="field-hint field-hint-top">
                     Preview only — zero quote audit writes until issued. Editing Section 01 requires clicking <strong>Compare Rates Only</strong> to refresh this lock.
                 </p>
             </div>
@@ -236,19 +288,31 @@
                 <span class="chip chip-navy mono"
                       th:text="${analysis.comparison().originZip()} + ' → ' + ${analysis.comparison().destinationZip()}">02108 → 90001</span>
                 <span class="chip chip-info" th:text="'Postal Zone ' + ${analysis.comparison().postalZone()}">Postal Zone 8</span>
-                <span class="chip chip-neutral numeric" th:text="${analysis.comparison().weightOz()} + ' oz'">32 oz</span>
+                <span class="chip chip-neutral numeric" th:text="'Actual ' + ${analysis.comparison().weightOz()} + ' oz'">Actual 32 oz</span>
+                <span th:if="${analysis.comparison().dimensions() != null}" class="chip chip-info mono"
+                      th:text="${analysis.comparison().dimensions().lengthIn()} + '×' + ${analysis.comparison().dimensions().widthIn()} + '×' + ${analysis.comparison().dimensions().heightIn()} + ' in (' + ${analysis.comparison().dimensions().cubicInches()} + ' cu in)'">24×18×12 in</span>
             </div>
         </div>
 
-        <div style="overflow-x:auto;">
+        <div class="flash-banner flash-warning stale-preview-banner is-hidden" role="status" data-stale-preview-banner="true">
+            <span><strong>Shipment inputs changed:</strong> This locked comparison reflects the previous inputs. Click <strong>Compare Rates Only</strong> in Section 01 to refresh before issuing.</span>
+        </div>
+
+        <div th:if="${analysis.comparison().options().isEmpty()}" class="card-body">
+            <div class="status-callout status-callout-warning" role="status">
+                <strong>No active shipping services available:</strong> All configured services are currently inactive. Contact a supervisor or route to manual review.
+            </div>
+        </div>
+
+        <div th:unless="${analysis.comparison().options().isEmpty()}" class="scroll-region" tabindex="0" aria-label="Scrollable rate comparison table">
             <table class="matrix-table">
                 <caption class="visually-hidden">Locked shipping rate comparison across active domestic services</caption>
                 <thead>
                 <tr>
                     <th scope="col">Service</th>
-                    <th scope="col">Transport Policy</th>
+                    <th scope="col">Billable Weight &amp; Policy</th>
                     <th scope="col">Eligibility</th>
-                    <th scope="col" style="text-align:right;">Total</th>
+                    <th scope="col" class="text-right">Total</th>
                     <th scope="col">Action</th>
                 </tr>
                 </thead>
@@ -256,54 +320,64 @@
                 <tr th:each="opt, iter : ${analysis.comparison().options()}"
                     th:classappend="${opt.isIssuable() and iter.first} ? 'matrix-row-recommended' : (${!opt.isIssuable()} ? 'matrix-row-restricted' : '')">
                     <td>
-                        <div style="font-weight:700; color:var(--navy); font-size:15.5px;" th:text="${opt.displayName()}">Ground Advantage</div>
-                        <div class="mono" style="font-size:12.5px; color:var(--muted); margin-top:2px;"
+                        <div class="service-name" th:text="${opt.displayName()}">Ground Advantage</div>
+                        <div class="mono service-meta"
                              th:text="${opt.serviceCode()} + ' · v' + ${opt.ruleVersion()}">GROUND_ADVANTAGE · v0</div>
-                        <details th:if="${opt.breakdown() != null}" class="disclosure" style="margin-top:10px; padding:6px 10px;">
-                            <summary style="font-size:12px;">Price breakdown</summary>
-                            <div class="money" style="font-size:12.5px; color:var(--muted); margin-top:6px;"
-                                 th:text="'Base $' + ${#numbers.formatDecimal(opt.breakdown().baseRateCents() / 100.0, 1, 2)} + ' + Weight $' + ${#numbers.formatDecimal(opt.breakdown().weightChargeCents() / 100.0, 1, 2)} + ' + Zone $' + ${#numbers.formatDecimal(opt.breakdown().zoneSurchargeCents() / 100.0, 1, 2)}">Breakdown</div>
+                        <details th:if="${opt.breakdown() != null}" class="disclosure disclosure-compact">
+                            <summary>Price breakdown</summary>
+                            <div class="money breakdown-line"
+                                 th:text="'Base ' + ${@moneyFormatter.usd(opt.breakdown().baseRateCents())} + ' + Weight (' + ${opt.billableWeight().billableWeightOz()} + ' oz) ' + ${@moneyFormatter.usd(opt.breakdown().weightChargeCents())} + ' + Zone ' + ${@moneyFormatter.usd(opt.breakdown().zoneSurchargeCents())}">Breakdown</div>
                         </details>
                     </td>
                     <td>
-                        <span class="chip"
-                              th:classappend="${opt.requiresAirEligibility()} ? ' chip-info' : ' chip-neutral'"
-                              th:text="${opt.requiresAirEligibility()} ? 'Air-Eligible Required' : 'Surface Eligible'">Surface Eligible</span>
+                        <div class="stack-xs">
+                            <span class="chip"
+                                  th:classappend="${opt.requiresAirEligibility()} ? ' chip-info' : ' chip-neutral'"
+                                  th:text="${opt.requiresAirEligibility()} ? 'Air-Eligible Required' : 'Surface Eligible'">Surface Eligible</span>
+                            <span th:if="${opt.billableWeight().dimensionalPricingApplied()}" class="chip chip-warning numeric"
+                                  th:text="'Dim Weight: ' + ${opt.billableWeight().billableWeightOz()} + ' oz'">Dim Weight: 512 oz</span>
+                            <span th:unless="${opt.billableWeight().dimensionalPricingApplied()}" class="field-hint numeric"
+                                  th:text="'Billed at ' + ${opt.billableWeight().billableWeightOz()} + ' oz actual'">Billed at 32 oz actual</span>
+                        </div>
                     </td>
                     <td>
-                        <div class="stack-sm" style="gap:6px;">
+                        <div class="stack-xs">
                             <div>
                                 <span class="chip"
                                       th:classappend="${opt.status().name() == 'ELIGIBLE'} ? ' chip-success' : (${opt.status().name() == 'CONFIRMATION_REQUIRED'} ? ' chip-warning' : ' chip-error')"
                                       th:text="${opt.status().name()}">ELIGIBLE</span>
                             </div>
-                            <div th:each="reason : ${opt.reasons()}" style="font-size:13px; color:var(--muted); max-width:34ch;"
-                                 th:text="${reason}">Reason</div>
+                            <div th:each="reason : ${opt.reasons()}" class="reason-text" th:text="${reason}">Reason</div>
                         </div>
                     </td>
-                    <td style="text-align:right;">
+                    <td class="text-right">
                         <div th:if="${opt.breakdown() != null}" class="price-cell money"
-                             th:text="'$' + ${#numbers.formatDecimal(opt.breakdown().totalCents() / 100.0, 1, 2)}">$16.50</div>
+                             th:text="${@moneyFormatter.usd(opt.breakdown().totalCents())}">$16.50</div>
                         <div th:if="${opt.breakdown() == null}" class="chip chip-error">Over Max Weight</div>
                     </td>
-                    <td style="min-width:220px;">
+                    <td class="action-cell">
                         <form th:if="${opt.isIssuable()}" th:action="@{/clerk/quote}" method="post" class="stack-sm">
                             <input type="hidden" name="previewToken" th:value="${previewToken}">
                             <input type="hidden" name="serviceCode" th:value="${opt.serviceCode()}">
                             <label th:if="${analysis.requiresClerkVerification()}" class="checkbox-row" th:for="'verify-' + ${opt.serviceCode()}">
                                 <input type="checkbox" name="shipmentDetailsConfirmed" value="true" required
                                        th:id="'verify-' + ${opt.serviceCode()}">
-                                <span>Verified extracted ZIPs &amp; weight</span>
+                                <span>Verified extracted ZIPs, weight &amp; dims</span>
                             </label>
                             <label th:if="${opt.status().name() == 'CONFIRMATION_REQUIRED'}" class="checkbox-row" th:for="'confirm-' + ${opt.serviceCode()}">
                                 <input type="checkbox" name="surfaceHandlingConfirmed" value="true" required
                                        th:id="'confirm-' + ${opt.serviceCode()}">
                                 <span>Confirm surface-only hazmat labeling</span>
                             </label>
-                            <button type="submit" class="btn btn-success btn-sm">Issue Previewed Quote</button>
+                            <button type="submit" class="btn btn-success btn-sm"
+                                    data-snapshot-action="true"
+                                    th:attr="aria-label='Issue previewed quote for ' + ${opt.displayName()}">
+                                Issue Previewed Quote
+                            </button>
                         </form>
-                        <button th:unless="${opt.isIssuable()}" type="button" class="btn btn-disabled-chip btn-sm" disabled>
-                            Restricted
+                        <button th:unless="${opt.isIssuable()}" type="button" class="btn btn-disabled-chip btn-sm" disabled
+                                th:text="${opt.breakdown() == null} ? 'Overweight' : (${analysis.screening().requiresManualReview()} ? 'Review Required' : 'Policy Restricted')">
+                            Policy Restricted
                         </button>
                     </td>
                 </tr>

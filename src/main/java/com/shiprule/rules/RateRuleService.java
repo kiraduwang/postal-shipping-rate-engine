@@ -2,6 +2,8 @@ package com.shiprule.rules;
 
 import com.shiprule.audit.AuditEventPublisher;
 import com.shiprule.audit.AuditEventType;
+import com.shiprule.audit.payload.RuleState;
+import com.shiprule.audit.payload.RuleUpdatedPayload;
 import com.shiprule.error.DomainException;
 import com.shiprule.error.ErrorCode;
 import jakarta.persistence.OptimisticLockException;
@@ -9,10 +11,9 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -20,10 +21,16 @@ public class RateRuleService {
 
     private final RateRuleRepository rateRuleRepository;
     private final AuditEventPublisher auditEventPublisher;
+    private final Clock clock;
 
-    public RateRuleService(RateRuleRepository rateRuleRepository, AuditEventPublisher auditEventPublisher) {
+    public RateRuleService(
+            RateRuleRepository rateRuleRepository,
+            AuditEventPublisher auditEventPublisher,
+            Clock clock
+    ) {
         this.rateRuleRepository = rateRuleRepository;
         this.auditEventPublisher = auditEventPublisher;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -32,7 +39,11 @@ public class RateRuleService {
     }
 
     @Transactional
-    public RateRule updateRule(Long id, RateRuleForm form) {
+    public RuleUpdateResult updateRuleWithChangeStatus(Long id, RateRuleForm form) {
+        if (form.getActive() == null) {
+            throw new DomainException(ErrorCode.INVALID_REQUEST, "Service active state is required.");
+        }
+
         RateRule rule = rateRuleRepository.findById(id)
                 .orElseThrow(() -> new DomainException(
                         ErrorCode.SERVICE_NOT_FOUND,
@@ -50,14 +61,48 @@ public class RateRuleService {
             );
         }
 
-        Map<String, Object> previousState = snapshotState(rule);
+        RuleState previousState = snapshotState(rule);
 
-        rule.setBaseRateCents(form.getBaseRateCents());
-        rule.setPerOunceCents(form.getPerOunceCents());
-        rule.setPerZoneCents(form.getPerZoneCents());
-        rule.setMaxWeightOz(form.getMaxWeightOz());
-        rule.setActive(form.isActive());
-        rule.setUpdatedAt(Instant.now());
+        boolean nextAirEligibility = form.getRequiresAirEligibility() != null
+                ? form.getRequiresAirEligibility()
+                : rule.isRequiresAirEligibility();
+        boolean nextDimEnabled = form.getDimensionalEnabled() != null
+                ? form.getDimensionalEnabled()
+                : rule.isDimensionalEnabled();
+        int nextDimDivisor = form.getDimensionalDivisor() != null
+                ? form.getDimensionalDivisor()
+                : rule.getDimensionalDivisor();
+        int nextDimThreshold = form.getDimensionalThresholdCubicIn() != null
+                ? form.getDimensionalThresholdCubicIn()
+                : rule.getDimensionalThresholdCubicIn();
+
+        RuleState proposedState = new RuleState(
+                form.getBaseRateCents(),
+                form.getPerOunceCents(),
+                form.getPerZoneCents(),
+                form.getMaxWeightOz(),
+                form.getActive(),
+                nextAirEligibility,
+                nextDimEnabled,
+                nextDimDivisor,
+                nextDimThreshold
+        );
+
+        // No-op detection: avoid bumping @Version, invalidating clerk previews, or emitting noisy audit events.
+        if (previousState.equals(proposedState)) {
+            return new RuleUpdateResult(rule, false);
+        }
+
+        rule.setBaseRateCents(proposedState.baseRateCents());
+        rule.setPerOunceCents(proposedState.perOunceCents());
+        rule.setPerZoneCents(proposedState.perZoneCents());
+        rule.setMaxWeightOz(proposedState.maxWeightOz());
+        rule.setActive(proposedState.active());
+        rule.setRequiresAirEligibility(proposedState.requiresAirEligibility());
+        rule.setDimensionalEnabled(proposedState.dimensionalEnabled());
+        rule.setDimensionalDivisor(proposedState.dimensionalDivisor());
+        rule.setDimensionalThresholdCubicIn(proposedState.dimensionalThresholdCubicIn());
+        rule.setUpdatedAt(Instant.now(clock));
 
         RateRule saved;
         try {
@@ -71,25 +116,38 @@ public class RateRuleService {
             );
         }
 
-        Map<String, Object> auditPayload = new LinkedHashMap<>();
-        auditPayload.put("ruleId", saved.getId());
-        auditPayload.put("serviceCode", saved.getServiceCode());
-        auditPayload.put("previousVersion", currentVersion);
-        auditPayload.put("newVersion", saved.getVersion());
-        auditPayload.put("before", previousState);
-        auditPayload.put("after", snapshotState(saved));
+        RuleUpdatedPayload auditPayload = new RuleUpdatedPayload(
+                saved.getId(),
+                saved.getServiceCode(),
+                currentVersion,
+                saved.getVersion(),
+                previousState,
+                snapshotState(saved)
+        );
 
         auditEventPublisher.enqueue(AuditEventType.RULE_UPDATED, saved.getServiceCode(), auditPayload);
-        return saved;
+        return new RuleUpdateResult(saved, true);
     }
 
-    private Map<String, Object> snapshotState(RateRule rule) {
-        Map<String, Object> state = new LinkedHashMap<>();
-        state.put("baseRateCents", rule.getBaseRateCents());
-        state.put("perOunceCents", rule.getPerOunceCents());
-        state.put("perZoneCents", rule.getPerZoneCents());
-        state.put("maxWeightOz", rule.getMaxWeightOz());
-        state.put("active", rule.isActive());
-        return state;
+    @Transactional
+    public RateRule updateRule(Long id, RateRuleForm form) {
+        return updateRuleWithChangeStatus(id, form).rule();
+    }
+
+    private RuleState snapshotState(RateRule rule) {
+        return new RuleState(
+                rule.getBaseRateCents(),
+                rule.getPerOunceCents(),
+                rule.getPerZoneCents(),
+                rule.getMaxWeightOz(),
+                rule.isActive(),
+                rule.isRequiresAirEligibility(),
+                rule.isDimensionalEnabled(),
+                rule.getDimensionalDivisor(),
+                rule.getDimensionalThresholdCubicIn()
+        );
+    }
+
+    public record RuleUpdateResult(RateRule rule, boolean changed) {
     }
 }

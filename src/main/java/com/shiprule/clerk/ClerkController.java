@@ -1,6 +1,8 @@
 package com.shiprule.clerk;
 
 import com.shiprule.error.DomainException;
+import com.shiprule.error.ErrorCode;
+import com.shiprule.pricing.PackageDimensions;
 import com.shiprule.pricing.RateComparisonOption;
 import com.shiprule.review.ManualReview;
 import jakarta.servlet.http.HttpSession;
@@ -36,21 +38,27 @@ public class ClerkController {
         this.previewStore = previewStore;
     }
 
+    @ModelAttribute("activeNav")
+    public String activeNav() {
+        return "clerk";
+    }
+
+    @ModelAttribute("samples")
+    public ClerkSample[] samples() {
+        return ClerkSample.values();
+    }
+
     @GetMapping
     public String showWorkbench(
             @RequestParam(name = "sample", required = false) String sampleParam,
             HttpSession session,
             Model model
     ) {
-        model.addAttribute("activeNav", "clerk");
-        model.addAttribute("samples", ClerkSample.values());
-
         ClerkSample sample = ClerkSample.fromParam(sampleParam).orElse(null);
         if (sample != null) {
             ClerkIntakeForm presetForm = sample.toForm();
             ClerkIntakeService.ClerkAnalysisResult analysis = clerkIntakeService.compareOnly(presetForm);
-            populateAnalysisModel(model, session, analysis);
-            model.addAttribute("activeSample", sample.param());
+            populateAnalysisModel(model, session, analysis, sample.key());
             return "clerk/index";
         }
 
@@ -67,14 +75,12 @@ public class ClerkController {
             HttpSession session,
             Model model
     ) {
-        model.addAttribute("activeNav", "clerk");
-        model.addAttribute("samples", ClerkSample.values());
         if (bindingResult.hasErrors()) {
             model.addAttribute("errorMessage", firstFieldError(bindingResult));
             return "clerk/index";
         }
         ClerkIntakeService.ClerkAnalysisResult analysis = clerkIntakeService.analyze(form);
-        populateAnalysisModel(model, session, analysis);
+        populateAnalysisModel(model, session, analysis, null);
         return "clerk/index";
     }
 
@@ -85,14 +91,12 @@ public class ClerkController {
             HttpSession session,
             Model model
     ) {
-        model.addAttribute("activeNav", "clerk");
-        model.addAttribute("samples", ClerkSample.values());
         if (bindingResult.hasErrors()) {
             model.addAttribute("errorMessage", firstFieldError(bindingResult));
             return "clerk/index";
         }
         ClerkIntakeService.ClerkAnalysisResult analysis = clerkIntakeService.compareOnly(form);
-        populateAnalysisModel(model, session, analysis);
+        populateAnalysisModel(model, session, analysis, null);
         return "clerk/index";
     }
 
@@ -103,81 +107,165 @@ public class ClerkController {
             @RequestParam(name = "surfaceHandlingConfirmed", defaultValue = "false") boolean surfaceHandlingConfirmed,
             @RequestParam(name = "shipmentDetailsConfirmed", defaultValue = "false") boolean shipmentDetailsConfirmed,
             HttpSession session,
+            Model model,
             RedirectAttributes redirectAttributes
     ) {
-        ClerkPreviewSnapshot preview = previewStore.consume(session, previewToken).orElse(null);
+        ClerkSessionPreviewStore.PreviewReservation reservation =
+                previewStore.reserve(session, previewToken).orElse(null);
+
+        if (reservation == null) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Preview session expired, already used, or currently being processed. Run Analyze or Compare Rates again."
+            );
+            return "redirect:/clerk";
+        }
+
         try {
             ClerkQuoteService.IssuedQuoteReceipt receipt = clerkQuoteService.issueQuote(
-                    preview, serviceCode, surfaceHandlingConfirmed, shipmentDetailsConfirmed
+                    reservation.snapshot(), serviceCode, surfaceHandlingConfirmed, shipmentDetailsConfirmed
             );
+            previewStore.complete(session, reservation);
             redirectAttributes.addFlashAttribute("issuedReceipt", receipt);
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Issued ShipRule Quote " + receipt.quote().quoteId() + " for " + receipt.quote().serviceCode() + "."
             );
+            return "redirect:/clerk";
         } catch (DomainException ex) {
+            if (isRecoverablePreviewError(ex.getErrorCode())) {
+                previewStore.release(session, reservation);
+                restoreImmutablePreviewModel(model, reservation.snapshot(), ex.getMessage());
+                return "clerk/index";
+            }
+            previewStore.complete(session, reservation);
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
+            return "redirect:/clerk";
+        } catch (RuntimeException ex) {
+            previewStore.release(session, reservation);
+            throw ex;
         }
-        return "redirect:/clerk";
     }
 
     @PostMapping("/review")
     public String submitManualReview(
             @RequestParam(name = "analysisToken", required = false) String analysisToken,
             HttpSession session,
+            Model model,
             RedirectAttributes redirectAttributes
     ) {
-        ClerkPreviewSnapshot snapshot = previewStore.consume(session, analysisToken).orElse(null);
+        ClerkSessionPreviewStore.PreviewReservation reservation =
+                previewStore.reserve(session, analysisToken).orElse(null);
+
+        if (reservation == null) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Analysis session expired, already submitted, or currently being processed. Run Analyze or Compare Rates again."
+            );
+            return "redirect:/clerk";
+        }
+
         try {
-            ManualReview review = clerkQuoteService.submitManualReview(snapshot);
+            ManualReview review = clerkQuoteService.submitManualReview(reservation.snapshot());
+            previewStore.complete(session, reservation);
             redirectAttributes.addFlashAttribute("submittedReviewId", review.getId());
             redirectAttributes.addFlashAttribute("submittedReviewCorrelationId", review.getCorrelationId());
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Routed shipment intake to Manual Review Queue as item #" + review.getId() + "."
             );
+            return "redirect:/clerk";
         } catch (DomainException ex) {
+            if (isRecoverablePreviewError(ex.getErrorCode())) {
+                previewStore.release(session, reservation);
+                restoreImmutablePreviewModel(model, reservation.snapshot(), ex.getMessage());
+                return "clerk/index";
+            }
+            previewStore.complete(session, reservation);
             redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
+            return "redirect:/clerk";
+        } catch (RuntimeException ex) {
+            previewStore.release(session, reservation);
+            throw ex;
         }
-        return "redirect:/clerk";
+    }
+
+    private boolean isRecoverablePreviewError(ErrorCode code) {
+        return code == ErrorCode.CONFIRMATION_REQUIRED
+                || code == ErrorCode.INVALID_REQUEST
+                || code == ErrorCode.POLICY_RESTRICTED;
+    }
+
+    /**
+     * Restores the exact immutable previewed rates, AI status, notes, and active sample associated
+     * with the preserved token without re-querying live pricing (H1 & L1).
+     */
+    private void restoreImmutablePreviewModel(
+            Model model,
+            ClerkPreviewSnapshot snapshot,
+            String errorMessage
+    ) {
+        ClerkIntakeService.ClerkAnalysisResult preserved = snapshot.toPreservedAnalysisResult();
+        model.addAttribute("intakeForm", preserved.form());
+        model.addAttribute("analysis", preserved);
+        model.addAttribute("analysisToken", snapshot.token());
+        if (snapshot.hasRateComparison()) {
+            model.addAttribute("previewToken", snapshot.token());
+        }
+        if (snapshot.activeSample() != null) {
+            model.addAttribute("activeSample", snapshot.activeSample());
+        }
+        model.addAttribute("errorMessage", errorMessage);
     }
 
     private void populateAnalysisModel(
             Model model,
             HttpSession session,
-            ClerkIntakeService.ClerkAnalysisResult analysis
+            ClerkIntakeService.ClerkAnalysisResult analysis,
+            String activeSample
     ) {
         model.addAttribute("intakeForm", analysis.form());
         model.addAttribute("analysis", analysis);
+        if (activeSample != null) {
+            model.addAttribute("activeSample", activeSample);
+        }
 
-        Map<String, Long> versions = new LinkedHashMap<>();
-        Map<String, Long> totals = new LinkedHashMap<>();
+        Map<String, ClerkPreviewSnapshot.PreviewedRate> previewedRates = new LinkedHashMap<>();
         Integer postalZone = null;
+        PackageDimensions dimensions = null;
         if (analysis.comparison() != null) {
             postalZone = analysis.comparison().postalZone();
+            dimensions = analysis.comparison().dimensions();
             for (RateComparisonOption option : analysis.comparison().options()) {
-                versions.put(option.serviceCode(), option.ruleVersion());
                 if (option.breakdown() != null) {
-                    totals.put(option.serviceCode(), option.breakdown().totalCents());
+                    previewedRates.put(option.serviceCode(), new ClerkPreviewSnapshot.PreviewedRate(
+                            option.ruleVersion(),
+                            option.billableWeight().billableWeightOz(),
+                            option.billableWeight().dimensionalWeightOz(),
+                            option.billableWeight().dimensionalPricingApplied(),
+                            option.breakdown().totalCents()
+                    ));
                 }
+            }
+        } else {
+            try {
+                dimensions = PackageDimensions.fromNullable(
+                        analysis.form().getLengthIn(),
+                        analysis.form().getWidthIn(),
+                        analysis.form().getHeightIn()
+                );
+            } catch (DomainException ignored) {
+                dimensions = null;
             }
         }
 
-        // Always store a server-owned analysis snapshot (even for incomplete shipments)
-        // so both Quote Issuance and Manual Review rely strictly on server-trusted data.
         ClerkPreviewSnapshot snapshot = previewStore.store(
                 session,
-                analysis.form().getRawIntakeText(),
-                analysis.form().getOriginZip(),
-                analysis.form().getDestinationZip(),
-                analysis.form().getWeightOz(),
+                analysis,
+                dimensions,
                 postalZone,
-                analysis.form().getContentsDescription(),
-                analysis.requiresClerkVerification(),
-                analysis.aiConfidence(),
-                analysis.aiStatus(),
-                versions,
-                totals
+                previewedRates,
+                activeSample
         );
         model.addAttribute("analysisToken", snapshot.token());
         if (snapshot.hasRateComparison()) {

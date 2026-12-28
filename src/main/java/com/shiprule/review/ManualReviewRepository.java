@@ -6,9 +6,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ManualReviewRepository extends JpaRepository<ManualReview, Long> {
 
-    Page<ManualReview> findAllByOrderByCreatedAtDesc(Pageable pageable);
+    Page<ManualReview> findAllByOrderByCreatedAtDescIdDesc(Pageable pageable);
 
-    Page<ManualReview> findByStatusOrderByCreatedAtDesc(ReviewStatus status, Pageable pageable);
+    Page<ManualReview> findByStatusOrderByCreatedAtDescIdDesc(ReviewStatus status, Pageable pageable);
 
     long countByStatus(ReviewStatus status);
 }

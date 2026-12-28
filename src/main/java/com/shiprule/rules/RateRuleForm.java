@@ -1,5 +1,6 @@
 package com.shiprule.rules;
 
+import com.shiprule.config.DomainConstraints;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -23,10 +24,23 @@ public class RateRuleForm {
 
     @NotNull(message = "Maximum weight is required")
     @Min(value = 1, message = "Maximum weight must be at least 1 ounce")
-    @Max(value = 16_000, message = "Maximum weight exceeds supported bounds")
+    @Max(value = DomainConstraints.MAX_WEIGHT_OZ, message = "Maximum weight exceeds supported bounds")
     private Integer maxWeightOz;
 
-    private boolean active;
+    @NotNull(message = "Service active state is required")
+    private Boolean active;
+
+    private Boolean requiresAirEligibility;
+
+    private Boolean dimensionalEnabled;
+
+    @Min(value = 1, message = "Dimensional divisor must be at least 1")
+    @Max(value = 10_000, message = "Dimensional divisor exceeds maximum allowed value")
+    private Integer dimensionalDivisor;
+
+    @Min(value = 0, message = "Dimensional volume threshold must be nonnegative")
+    @Max(value = 1_000_000, message = "Dimensional volume threshold exceeds maximum allowed value")
+    private Integer dimensionalThresholdCubicIn;
 
     @NotNull(message = "Version is required for optimistic locking")
     private Long version;
@@ -63,12 +77,48 @@ public class RateRuleForm {
         this.maxWeightOz = maxWeightOz;
     }
 
-    public boolean isActive() {
+    public Boolean getActive() {
         return active;
     }
 
-    public void setActive(boolean active) {
+    public boolean isActive() {
+        return Boolean.TRUE.equals(active);
+    }
+
+    public void setActive(Boolean active) {
         this.active = active;
+    }
+
+    public Boolean getRequiresAirEligibility() {
+        return requiresAirEligibility;
+    }
+
+    public void setRequiresAirEligibility(Boolean requiresAirEligibility) {
+        this.requiresAirEligibility = requiresAirEligibility;
+    }
+
+    public Boolean getDimensionalEnabled() {
+        return dimensionalEnabled;
+    }
+
+    public void setDimensionalEnabled(Boolean dimensionalEnabled) {
+        this.dimensionalEnabled = dimensionalEnabled;
+    }
+
+    public Integer getDimensionalDivisor() {
+        return dimensionalDivisor;
+    }
+
+    public void setDimensionalDivisor(Integer dimensionalDivisor) {
+        this.dimensionalDivisor = dimensionalDivisor;
+    }
+
+    public Integer getDimensionalThresholdCubicIn() {
+        return dimensionalThresholdCubicIn;
+    }
+
+    public void setDimensionalThresholdCubicIn(Integer dimensionalThresholdCubicIn) {
+        this.dimensionalThresholdCubicIn = dimensionalThresholdCubicIn;
     }
 
     public Long getVersion() {

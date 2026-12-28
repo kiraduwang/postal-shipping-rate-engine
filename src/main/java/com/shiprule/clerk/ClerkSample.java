@@ -11,23 +11,44 @@ public enum ClerkSample {
             "02108",
             "90001",
             32,
+            null,
+            null,
+            null,
             "Two cotton t-shirts"
+    ),
+    OVERSIZED(
+            "oversized",
+            "Oversized Box (Dim Weight 24×18×12)",
+            "Lightweight 2 lb box 24x18x12 in from Boston 02108 to Los Angeles 90001 - foam pillow cushions",
+            "02108",
+            "90001",
+            32,
+            24,
+            18,
+            12,
+            "Foam pillow cushions"
     ),
     LITHIUM(
             "lithium",
-            "Lithium Battery Restriction (Air Blocked)",
+            "Lithium Battery (Air Blocked)",
             "Priority 2 lb box from Boston 02108 to Jane Doe, 123 Oak St Apt 4B, Los Angeles CA 90001 - 2 cotton t-shirts and a spare lithium-ion battery",
             "02108",
             "90001",
             32,
+            null,
+            null,
+            null,
             "2 cotton t-shirts and a spare lithium-ion battery"
     ),
     AMBIGUOUS(
             "ambiguous",
-            "Incomplete / Ambiguous (Manual Review)",
+            "Ambiguous / Manual Review",
             "From Boston 02108 to Alex Rivera somewhere in California - possibly contains spare lithium cells, weight unclear",
             "02108",
             "",
+            null,
+            null,
+            null,
             null,
             "Possibly contains spare lithium cells"
     );
@@ -38,6 +59,9 @@ public enum ClerkSample {
     private final String originZip;
     private final String destinationZip;
     private final Integer weightOz;
+    private final Integer lengthIn;
+    private final Integer widthIn;
+    private final Integer heightIn;
     private final String contentsDescription;
 
     ClerkSample(
@@ -47,6 +71,9 @@ public enum ClerkSample {
             String originZip,
             String destinationZip,
             Integer weightOz,
+            Integer lengthIn,
+            Integer widthIn,
+            Integer heightIn,
             String contentsDescription
     ) {
         this.param = param;
@@ -55,6 +82,9 @@ public enum ClerkSample {
         this.originZip = originZip;
         this.destinationZip = destinationZip;
         this.weightOz = weightOz;
+        this.lengthIn = lengthIn;
+        this.widthIn = widthIn;
+        this.heightIn = heightIn;
         this.contentsDescription = contentsDescription;
     }
 
@@ -75,6 +105,10 @@ public enum ClerkSample {
         return param;
     }
 
+    public String key() {
+        return param;
+    }
+
     public String label() {
         return label;
     }
@@ -85,6 +119,9 @@ public enum ClerkSample {
         form.setOriginZip(originZip);
         form.setDestinationZip(destinationZip);
         form.setWeightOz(weightOz);
+        form.setLengthIn(lengthIn);
+        form.setWidthIn(widthIn);
+        form.setHeightIn(heightIn);
         form.setContentsDescription(contentsDescription);
         return form;
     }

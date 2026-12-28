@@ -2,12 +2,14 @@ package com.shiprule.clerk;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shiprule.config.DomainConstraints;
 import com.shiprule.error.DomainException;
 import com.shiprule.error.ErrorCode;
 import com.shiprule.observability.CorrelationIdContext;
 import com.shiprule.policy.PolicyFinding;
 import com.shiprule.policy.PolicyScreener;
 import com.shiprule.policy.PolicyScreeningResult;
+import com.shiprule.pricing.PackageDimensions;
 import com.shiprule.pricing.PricingService;
 import com.shiprule.pricing.QuoteRequest;
 import com.shiprule.pricing.QuoteResponse;
@@ -16,6 +18,7 @@ import com.shiprule.review.ManualReviewService;
 import org.springframework.stereotype.Service;
 
 import java.io.Serializable;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -27,17 +30,20 @@ public class ClerkQuoteService {
     private final PricingService pricingService;
     private final ManualReviewService manualReviewService;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public ClerkQuoteService(
             PolicyScreener policyScreener,
             PricingService pricingService,
             ManualReviewService manualReviewService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            Clock clock
     ) {
         this.policyScreener = policyScreener;
         this.pricingService = pricingService;
         this.manualReviewService = manualReviewService;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     public IssuedQuoteReceipt issueQuote(
@@ -46,7 +52,7 @@ public class ClerkQuoteService {
             boolean surfaceHandlingConfirmed,
             boolean shipmentDetailsConfirmed
     ) {
-        if (preview == null || preview.isExpired(Instant.now()) || !preview.hasRateComparison()) {
+        if (preview == null || preview.isExpired(Instant.now(clock)) || !preview.hasRateComparison()) {
             throw new DomainException(
                     ErrorCode.STALE_VERSION,
                     "Preview session expired, incomplete, or already used. Run Analyze or Compare Rates again before issuing."
@@ -55,7 +61,7 @@ public class ClerkQuoteService {
         if (preview.requiresClerkVerification() && !shipmentDetailsConfirmed) {
             throw new DomainException(
                     ErrorCode.CONFIRMATION_REQUIRED,
-                    "Low-confidence or fallback AI extraction requires explicit clerk verification before issuing a quote."
+                    "Automated or fallback extraction requires explicit clerk verification before issuing a quote."
             );
         }
         if (serviceCode == null || serviceCode.isBlank()) {
@@ -63,12 +69,20 @@ public class ClerkQuoteService {
         }
 
         String normalizedCode = serviceCode.trim().toUpperCase(Locale.ROOT);
-        Long previewedVersion = preview.previewedRuleVersions().get(normalizedCode);
-        Long previewedTotal = preview.previewedTotalsCents().get(normalizedCode);
-        if (previewedVersion == null || previewedTotal == null) {
+        ClerkPreviewSnapshot.PreviewedRate previewedRate = preview.previewedRates().get(normalizedCode);
+        if (previewedRate == null) {
             throw new DomainException(
                     ErrorCode.INVALID_REQUEST,
                     "Service '" + normalizedCode + "' was not part of the active rate comparison preview."
+            );
+        }
+
+        // Require an explicit declared contents description (not merely routing/weight text) before counter issuance (B2).
+        boolean contentsDeclared = preview.contentsDescription() != null && !preview.contentsDescription().isBlank();
+        if (!contentsDeclared) {
+            throw new DomainException(
+                    ErrorCode.CONFIRMATION_REQUIRED,
+                    "Declared shipment contents description is required before issuing a Smart Counter quote."
             );
         }
 
@@ -78,34 +92,48 @@ public class ClerkQuoteService {
                 preview.contentsDescription()
         );
 
+        PackageDimensions dims = preview.dimensions();
         QuoteRequest quoteRequest = new QuoteRequest(
                 normalizedCode,
                 preview.weightOz(),
                 preview.originZip(),
-                preview.destinationZip()
+                preview.destinationZip(),
+                dims != null ? dims.lengthIn() : null,
+                dims != null ? dims.widthIn() : null,
+                dims != null ? dims.heightIn() : null
+        );
+
+        PricingService.PreviewGuard guard = new PricingService.PreviewGuard(
+                previewedRate.ruleVersion(),
+                preview.postalZone(),
+                previewedRate.billableWeightOz(),
+                previewedRate.totalCents()
+        );
+        PricingService.ClerkConfirmation confirmation = new PricingService.ClerkConfirmation(
+                shipmentDetailsConfirmed,
+                surfaceHandlingConfirmed
         );
 
         String issuanceCorrelationId = CorrelationIdContext.currentOrGenerate();
         QuoteResponse quote = pricingService.issuePolicyCheckedQuote(
                 quoteRequest,
-                previewedVersion,
-                preview.postalZone(),
-                previewedTotal,
+                guard,
                 authoritativeScreening,
-                surfaceHandlingConfirmed
+                confirmation
         );
 
         return new IssuedQuoteReceipt(
                 quote,
                 preview.originZip(),
                 preview.destinationZip(),
+                dims,
                 issuanceCorrelationId,
                 surfaceHandlingConfirmed
         );
     }
 
     public ManualReview submitManualReview(ClerkPreviewSnapshot analysisSnapshot) {
-        if (analysisSnapshot == null || analysisSnapshot.isExpired(Instant.now())) {
+        if (analysisSnapshot == null || analysisSnapshot.isExpired(Instant.now(clock))) {
             throw new DomainException(
                     ErrorCode.STALE_VERSION,
                     "Analysis session expired or was already submitted. Run Analyze or Compare Rates again."
@@ -121,7 +149,6 @@ public class ClerkQuoteService {
             );
         }
 
-        // Re-screen server-side so stored policy codes and escalation category are always authoritative.
         PolicyScreeningResult screening = policyScreener.screen(raw, contents);
         List<String> policyRuleCodes = screening.findings().stream()
                 .map(PolicyFinding::ruleCode)
@@ -135,17 +162,18 @@ public class ClerkQuoteService {
             default -> "Clerk requested manual review for shipment intake verification.";
         };
 
-        Double safeConfidence = analysisSnapshot.aiConfidence();
-        if (safeConfidence != null && (!Double.isFinite(safeConfidence) || safeConfidence < 0.0 || safeConfidence > 1.0)) {
-            safeConfidence = null;
-        }
+        Double safeConfidence = DomainConstraints.validConfidenceOrNull(analysisSnapshot.aiConfidence());
 
+        PackageDimensions dims = analysisSnapshot.dimensions();
         ClerkReviewPayload structuredPayload = new ClerkReviewPayload(
                 raw,
                 contents,
                 analysisSnapshot.originZip(),
                 analysisSnapshot.destinationZip(),
                 analysisSnapshot.weightOz(),
+                dims != null ? dims.lengthIn() : null,
+                dims != null ? dims.widthIn() : null,
+                dims != null ? dims.heightIn() : null,
                 policyRuleCodes
         );
         String serializedPayload;
@@ -177,6 +205,9 @@ public class ClerkQuoteService {
             String originZip,
             String destinationZip,
             Integer weightOz,
+            Integer lengthIn,
+            Integer widthIn,
+            Integer heightIn,
             List<String> policyRuleCodes
     ) {
     }
@@ -185,6 +216,7 @@ public class ClerkQuoteService {
             QuoteResponse quote,
             String originZip,
             String destinationZip,
+            PackageDimensions dimensions,
             String correlationId,
             boolean surfaceHandlingConfirmed
     ) implements Serializable {

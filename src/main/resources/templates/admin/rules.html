@@ -7,9 +7,9 @@
 <main id="main-content" class="page-container">
     <header class="page-header">
         <div>
-            <h1 class="page-title">Shipping Rate Rules</h1>
+            <h1 class="page-title">Shipping Rate Rules &amp; What-If Simulator</h1>
             <p class="page-subtitle">
-                Manage illustrative postage pricing live without redeploying. Every save enforces optimistic locking (<span class="mono">@Version</span>) and writes a before/after transactional outbox audit event.
+                Simulate pricing and transport-policy impact before committing live changes. Every save enforces optimistic locking (<span class="mono">@Version</span>), skips no-op updates, and writes a before/after transactional outbox audit event.
             </p>
         </div>
     </header>
@@ -19,20 +19,71 @@
     <!-- Financial KPI Strip -->
     <section class="kpi-grid" aria-label="Rate rule summary">
         <div class="kpi-card">
-            <div class="kpi-label">Total Services</div>
-            <div class="kpi-value numeric" th:text="${rules.size()}">4</div>
-        </div>
-        <div class="kpi-card">
             <div class="kpi-label">Active Services</div>
-            <div class="kpi-value numeric" style="color:var(--receipt);" th:text="${activeRuleCount}">3</div>
+            <div class="kpi-value kpi-value-success numeric" th:text="${activeRuleCount}">3</div>
         </div>
         <div class="kpi-card">
-            <div class="kpi-label">Retired / Inactive</div>
-            <div class="kpi-value numeric" style="color:var(--muted);" th:text="${inactiveRuleCount}">1</div>
+            <div class="kpi-label">Inactive Services</div>
+            <div class="kpi-value kpi-value-muted numeric" th:text="${inactiveRuleCount}">1</div>
         </div>
         <div class="kpi-card">
             <div class="kpi-label">Air-Eligible Services</div>
-            <div class="kpi-value numeric" style="color:var(--primary);" th:text="${airEligibleRuleCount}">2</div>
+            <div class="kpi-value kpi-value-primary numeric" th:text="${airEligibleRuleCount}">2</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Dim-Weight Enabled</div>
+            <div class="kpi-value numeric" th:text="${dimEnabledRuleCount}">3</div>
+        </div>
+    </section>
+
+    <!-- What-If Simulation Results Panel (Zero DB Writes) -->
+    <section th:if="${simulation != null}" class="surface-card-elevated simulator-panel" aria-labelledby="sim-heading">
+        <div class="card-header">
+            <div>
+                <div class="card-title-group">
+                    <span class="card-step" aria-hidden="true">SIM</span>
+                    <h2 id="sim-heading" class="card-title"
+                        th:text="'What-If Impact Preview: ' + ${simulation.displayName()} + ' (' + ${simulation.serviceCode()} + ' · v' + ${simulation.version()} + ')'">Simulation</h2>
+                </div>
+                <p class="field-hint field-hint-top" th:text="${simulation.policyImpact()}">Policy impact</p>
+            </div>
+            <div class="row-actions">
+                <span class="chip chip-info">Zero DB Writes · Preview Only</span>
+                <a th:href="@{/admin/rules}" class="btn btn-text btn-sm">Dismiss</a>
+            </div>
+        </div>
+
+        <div class="scroll-region" tabindex="0" aria-label="Scrollable rate simulation delta table">
+            <table class="matrix-table">
+                <caption class="visually-hidden">Simulated postage differences across benchmark parcels</caption>
+                <thead>
+                <tr>
+                    <th scope="col">Benchmark Parcel</th>
+                    <th scope="col" class="text-right">Billable Weight</th>
+                    <th scope="col" class="text-right">Current Price</th>
+                    <th scope="col" class="text-right">Proposed Price</th>
+                    <th scope="col" class="text-right">Difference</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="sc : ${simulation.scenarios()}">
+                    <td class="service-name" th:text="${sc.label()}">Parcel</td>
+                    <td class="text-right numeric"
+                        th:text="${sc.currentBillableOz() == sc.proposedBillableOz()} ? (${sc.proposedBillableOz()} + ' oz') : (${sc.currentBillableOz()} + ' oz → ' + ${sc.proposedBillableOz()} + ' oz')">32 oz</td>
+                    <td class="text-right money"
+                        th:text="${sc.currentTotalCents() != null} ? ${@moneyFormatter.usd(sc.currentTotalCents())} : 'Ineligible'">$16.50</td>
+                    <td class="text-right money"
+                        th:text="${sc.proposedTotalCents() != null} ? ${@moneyFormatter.usd(sc.proposedTotalCents())} : 'Ineligible'">$17.00</td>
+                    <td class="text-right money">
+                        <span th:if="${sc.deltaCents() != null}"
+                              th:classappend="${sc.deltaCents() > 0} ? 'delta-up' : (${sc.deltaCents() < 0} ? 'delta-down' : 'delta-flat')"
+                              th:text="${@moneyFormatter.signedDeltaUsd(sc.deltaCents())}">+$0.50</span>
+                        <span th:if="${sc.deltaCents() == null}" class="chip chip-neutral"
+                              th:text="${sc.availabilityLabel()}">Availability Changed</span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
         </div>
     </section>
 
@@ -44,17 +95,20 @@
                  th:aria-labelledby="'rule-heading-' + ${rule.id}">
             <div class="rule-card-head">
                 <div>
-                    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:4px;">
+                    <div class="rule-title-row">
                         <h2 class="card-title" th:id="'rule-heading-' + ${rule.id}" th:text="${rule.displayName}">Ground Advantage</h2>
                         <span class="chip"
                               th:classappend="${rule.active} ? ' chip-success' : ' chip-neutral'"
                               th:text="${rule.active} ? 'Active' : 'Inactive'">Active</span>
                         <span class="chip"
                               th:classappend="${rule.requiresAirEligibility} ? ' chip-info' : ' chip-neutral'"
-                              th:text="${rule.requiresAirEligibility} ? 'Air-Eligible' : 'Surface'">Surface</span>
+                              th:text="${rule.requiresAirEligibility} ? 'Requires Air-Eligible' : 'Surface Eligible'">Surface Eligible</span>
+                        <span class="chip"
+                              th:classappend="${rule.dimensionalEnabled} ? ' chip-info' : ' chip-neutral'"
+                              th:text="${rule.dimensionalEnabled} ? ('Dim ÷ ' + ${rule.dimensionalDivisor}) : 'Dim Disabled'">Dim ÷ 166</span>
                         <span class="chip chip-neutral mono" th:text="'v' + ${rule.version}">v0</span>
                     </div>
-                    <div class="mono" style="font-size:12.5px; color:var(--muted);">
+                    <div class="mono rule-meta-line">
                         <span th:text="${rule.serviceCode}">GROUND_ADVANTAGE</span>
                         <span> · Updated </span>
                         <span th:text="${rule.updatedAt}">2026-12-28T00:00:00Z</span>
@@ -62,49 +116,100 @@
                 </div>
                 <div class="rule-price-preview">
                     <div class="amount money"
-                         th:text="'$' + ${#numbers.formatDecimal(rule.baseRateCents / 100.0, 1, 2)}">$5.00</div>
+                         th:text="${@moneyFormatter.usd(rule.baseRateCents)}">$5.00</div>
                     <div class="caption">Saved base rate</div>
                 </div>
             </div>
 
             <div class="card-body">
-                <form th:action="@{/admin/rules/{id}(id=${rule.id})}" method="post" class="field-grid-5">
+                <form th:action="@{/admin/rules/{id}(id=${rule.id})}" method="post">
                     <input type="hidden" name="version" th:value="${rule.version}">
 
-                    <div class="field">
-                        <label class="field-label" th:for="'baseRate-' + ${rule.id}">Base Rate (cents)</label>
-                        <input type="number" min="0" max="10000000" required class="input numeric"
-                               th:id="'baseRate-' + ${rule.id}" name="baseRateCents" th:value="${rule.baseRateCents}">
+                    <div class="field-grid-rule">
+                        <div class="field">
+                            <label class="field-label" th:for="'baseRate-' + ${rule.id}">Base Rate (cents)</label>
+                            <input type="number" min="0" max="10000000" required class="input numeric"
+                                   th:id="'baseRate-' + ${rule.id}" name="baseRateCents"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null} ? ${simulatedForm.baseRateCents} : ${rule.baseRateCents}">
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'perOz-' + ${rule.id}">Per Ounce (cents)</label>
+                            <input type="number" min="0" max="1000000" required class="input numeric"
+                                   th:id="'perOz-' + ${rule.id}" name="perOunceCents"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null} ? ${simulatedForm.perOunceCents} : ${rule.perOunceCents}">
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'perZone-' + ${rule.id}">Per Zone (cents)</label>
+                            <input type="number" min="0" max="1000000" required class="input numeric"
+                                   th:id="'perZone-' + ${rule.id}" name="perZoneCents"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null} ? ${simulatedForm.perZoneCents} : ${rule.perZoneCents}">
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'maxWeight-' + ${rule.id}">Max Billable Weight (oz)</label>
+                            <input type="number" min="1" max="16000" required class="input numeric"
+                                   th:id="'maxWeight-' + ${rule.id}" name="maxWeightOz"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null} ? ${simulatedForm.maxWeightOz} : ${rule.maxWeightOz}">
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'active-' + ${rule.id}">Service State</label>
+                            <select class="select" th:id="'active-' + ${rule.id}" name="active">
+                                <option value="true" th:selected="${simulatedRuleId == rule.id and simulatedForm != null ? simulatedForm.active : rule.active}">Active</option>
+                                <option value="false" th:selected="${!(simulatedRuleId == rule.id and simulatedForm != null ? simulatedForm.active : rule.active)}">Inactive</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'airEligible-' + ${rule.id}">Requires Air-Eligible Contents</label>
+                            <select class="select" th:id="'airEligible-' + ${rule.id}" name="requiresAirEligibility">
+                                <option value="true" th:selected="${simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.requiresAirEligibility != null ? simulatedForm.requiresAirEligibility : rule.requiresAirEligibility}">Yes (Air Restricted)</option>
+                                <option value="false" th:selected="${!(simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.requiresAirEligibility != null ? simulatedForm.requiresAirEligibility : rule.requiresAirEligibility)}">No (Surface Eligible)</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'dimEnabled-' + ${rule.id}">Dimensional Pricing</label>
+                            <select class="select" th:id="'dimEnabled-' + ${rule.id}" name="dimensionalEnabled">
+                                <option value="true" th:selected="${simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.dimensionalEnabled != null ? simulatedForm.dimensionalEnabled : rule.dimensionalEnabled}">Enabled</option>
+                                <option value="false" th:selected="${!(simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.dimensionalEnabled != null ? simulatedForm.dimensionalEnabled : rule.dimensionalEnabled)}">Disabled</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'dimDivisor-' + ${rule.id}">Dim Divisor (cu in / lb)</label>
+                            <input type="number" min="1" max="10000" required class="input numeric"
+                                   th:id="'dimDivisor-' + ${rule.id}" name="dimensionalDivisor"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.dimensionalDivisor != null} ? ${simulatedForm.dimensionalDivisor} : ${rule.dimensionalDivisor}">
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" th:for="'dimThreshold-' + ${rule.id}">Dim Threshold (cu in)</label>
+                            <input type="number" min="0" max="1000000" required class="input numeric"
+                                   th:id="'dimThreshold-' + ${rule.id}" name="dimensionalThresholdCubicIn"
+                                   th:value="${simulatedRuleId == rule.id and simulatedForm != null and simulatedForm.dimensionalThresholdCubicIn != null} ? ${simulatedForm.dimensionalThresholdCubicIn} : ${rule.dimensionalThresholdCubicIn}">
+                        </div>
                     </div>
 
-                    <div class="field">
-                        <label class="field-label" th:for="'perOz-' + ${rule.id}">Per Ounce (cents)</label>
-                        <input type="number" min="0" max="1000000" required class="input numeric"
-                               th:id="'perOz-' + ${rule.id}" name="perOunceCents" th:value="${rule.perOunceCents}">
-                    </div>
-
-                    <div class="field">
-                        <label class="field-label" th:for="'perZone-' + ${rule.id}">Per Zone (cents)</label>
-                        <input type="number" min="0" max="1000000" required class="input numeric"
-                               th:id="'perZone-' + ${rule.id}" name="perZoneCents" th:value="${rule.perZoneCents}">
-                    </div>
-
-                    <div class="field">
-                        <label class="field-label" th:for="'maxWeight-' + ${rule.id}">Max Weight (oz)</label>
-                        <input type="number" min="1" max="16000" required class="input numeric"
-                               th:id="'maxWeight-' + ${rule.id}" name="maxWeightOz" th:value="${rule.maxWeightOz}">
-                    </div>
-
-                    <div class="field">
-                        <label class="field-label" th:for="'active-' + ${rule.id}">Service State</label>
-                        <select class="select" th:id="'active-' + ${rule.id}" name="active">
-                            <option value="true" th:selected="${rule.active}">Active</option>
-                            <option value="false" th:selected="${!rule.active}">Inactive</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <button type="submit" class="btn btn-primary">Save Changes</button>
+                    <div class="rule-actions-bar">
+                        <span class="field-hint">
+                            Unchanged saves are detected as no-ops without bumping version or emitting audit traffic.
+                        </span>
+                        <div class="row-actions">
+                            <button type="submit"
+                                    th:formaction="@{/admin/rules/{id}/simulate(id=${rule.id})}"
+                                    class="btn btn-tonal"
+                                    th:attr="aria-label='Simulate pricing impact for ' + ${rule.displayName}">
+                                Simulate Impact
+                            </button>
+                            <button type="submit"
+                                    class="btn btn-primary"
+                                    th:attr="aria-label='Save rate changes for ' + ${rule.displayName}">
+                                Save Changes
+                            </button>
+                        </div>
                     </div>
                 </form>
             </div>

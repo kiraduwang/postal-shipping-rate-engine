@@ -1,43 +1,42 @@
 package com.shiprule.config;
 
 import com.shiprule.audit.InvalidAuditEventException;
+import com.shiprule.error.InfrastructureExceptionClassifier;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.QueryTimeoutException;
-import org.springframework.dao.TransientDataAccessException;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
-import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.FixedBackOff;
-
-import java.sql.SQLTransientException;
 
 @Configuration
 public class KafkaConfig {
 
     @Bean
     public NewTopic auditEventsTopic(
-            @Value("${shiprule.kafka.audit-topic:shiprule.audit.events}") String auditTopic
+            @Value("${shiprule.kafka.audit-topic:shiprule.audit.events}") String auditTopic,
+            @Value("${shiprule.kafka.topic-partitions:1}") int partitions,
+            @Value("${shiprule.kafka.topic-replicas:1}") int replicas
     ) {
         return TopicBuilder.name(auditTopic)
-                .partitions(1)
-                .replicas(1)
+                .partitions(partitions)
+                .replicas(replicas)
                 .build();
     }
 
     @Bean
     public NewTopic auditEventsDltTopic(
-            @Value("${shiprule.kafka.audit-dlt-topic:shiprule.audit.events.DLT}") String auditDltTopic
+            @Value("${shiprule.kafka.audit-dlt-topic:shiprule.audit.events.DLT}") String auditDltTopic,
+            @Value("${shiprule.kafka.topic-partitions:1}") int partitions,
+            @Value("${shiprule.kafka.topic-replicas:1}") int replicas
     ) {
         return TopicBuilder.name(auditDltTopic)
-                .partitions(1)
-                .replicas(1)
+                .partitions(partitions)
+                .replicas(replicas)
                 .build();
     }
 
@@ -65,17 +64,6 @@ public class KafkaConfig {
     }
 
     static boolean hasTransientDatabaseCause(Throwable throwable) {
-        Throwable cursor = throwable;
-        while (cursor != null) {
-            if (cursor instanceof TransientDataAccessException
-                    || cursor instanceof DataAccessResourceFailureException
-                    || cursor instanceof QueryTimeoutException
-                    || cursor instanceof CannotCreateTransactionException
-                    || cursor instanceof SQLTransientException) {
-                return true;
-            }
-            cursor = cursor.getCause();
-        }
-        return false;
+        return InfrastructureExceptionClassifier.isTransientDatabaseFailure(throwable);
     }
 }

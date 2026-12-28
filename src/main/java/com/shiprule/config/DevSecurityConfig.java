@@ -20,8 +20,6 @@ public class DevSecurityConfig {
     @Bean
     @Order(1)
     public SecurityFilterChain devApiAndSoapSecurityFilterChain(HttpSecurity http) throws Exception {
-        // Explicit PathPatternRequestMatcher works across both DispatcherServlet (/api/**)
-        // and Spring-WS MessageDispatcherServlet (/ws/**).
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher apiAndWs = new OrRequestMatcher(
                 paths.matcher("/api/**"),
@@ -29,6 +27,7 @@ public class DevSecurityConfig {
                 paths.matcher("/ws/**")
         );
 
+        SecurityHeaders.applyBaseHeaders(http);
         return http
                 .securityMatcher(apiAndWs)
                 .csrf(csrf -> csrf.disable())
@@ -39,21 +38,42 @@ public class DevSecurityConfig {
 
     @Bean
     @Order(2)
+    public SecurityFilterChain devSwaggerSecurityFilterChain(HttpSecurity http) throws Exception {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher docsPaths = new OrRequestMatcher(
+                paths.matcher("/swagger-ui/**"),
+                paths.matcher("/swagger-ui.html"),
+                paths.matcher("/v3/api-docs/**")
+        );
+
+        SecurityHeaders.applyBaseHeaders(http);
+        return http
+                .securityMatcher(docsPaths)
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+                .build();
+    }
+
+    @Bean
+    @Order(3)
     public SecurityFilterChain devBrowserSecurityFilterChain(HttpSecurity http) throws Exception {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
-        // Keep CSRF protection active for browser form submissions under /admin/** even in dev mode.
+        // Keep CSRF and strict CSP active for browser workflows even in local dev mode.
+        SecurityHeaders.applyStrictAppHeaders(http);
         return http
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(paths.matcher(HttpMethod.GET, "/css/**")).permitAll()
+                        .requestMatchers(
+                                paths.matcher(HttpMethod.GET, "/css/**"),
+                                paths.matcher(HttpMethod.HEAD, "/css/**"),
+                                paths.matcher(HttpMethod.GET, "/js/**"),
+                                paths.matcher(HttpMethod.HEAD, "/js/**")
+                        ).permitAll()
                         .requestMatchers(
                                 paths.matcher("/"),
                                 paths.matcher("/clerk"),
                                 paths.matcher("/clerk/**"),
                                 paths.matcher("/admin/**"),
-                                paths.matcher("/swagger-ui/**"),
-                                paths.matcher("/swagger-ui.html"),
-                                paths.matcher("/v3/api-docs/**"),
                                 paths.matcher("/actuator/**"),
+                                paths.matcher("/login"),
                                 paths.matcher("/error")
                         ).permitAll()
                         .anyRequest().denyAll()

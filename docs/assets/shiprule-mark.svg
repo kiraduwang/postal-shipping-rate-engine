@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="ShipRule Engine Mark">
+  <defs>
+    <linearGradient id="m-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#102A43"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#m-grad)"/>
+  <g transform="translate(26, 26)" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 4 L72 23 L72 59 L38 78 L4 59 L4 23 Z"/>
+    <path d="M4 23 L38 42 L72 23"/>
+    <path d="M38 78 L38 42"/>
+  </g>
+  <circle cx="102" cy="26" r="15" fill="#065F46" stroke="#FFFFFF" stroke-width="3"/>
+  <path d="M95 26 L100 31 L110 20" fill="none" stroke="#A7F3D0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

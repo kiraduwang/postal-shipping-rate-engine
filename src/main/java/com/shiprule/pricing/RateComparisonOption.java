@@ -1,5 +1,6 @@
 package com.shiprule.pricing;
 
+import java.io.Serializable;
 import java.util.List;
 
 public record RateComparisonOption(
@@ -7,10 +8,12 @@ public record RateComparisonOption(
         String displayName,
         long ruleVersion,
         boolean requiresAirEligibility,
+        boolean dimensionalEnabled,
+        BillableWeight billableWeight,
         EligibilityStatus status,
         List<String> reasons,
         RateCalculator.PricingBreakdown breakdown
-) {
+) implements Serializable {
     public RateComparisonOption {
         reasons = reasons == null ? List.of() : List.copyOf(reasons);
     }

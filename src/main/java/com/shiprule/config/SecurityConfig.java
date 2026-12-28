@@ -54,6 +54,7 @@ public class SecurityConfig {
                 paths.matcher("/ws/**")
         );
 
+        SecurityHeaders.applyBaseHeaders(http);
         return http
                 .securityMatcher(apiAndWs)
                 .csrf(csrf -> csrf.disable())
@@ -66,7 +67,7 @@ public class SecurityConfig {
                         ).hasAuthority("SCOPE_rates:read")
                         .requestMatchers(paths.matcher("/api/v1/shipments/**"))
                         .hasAuthority("SCOPE_shipments:write")
-                        .anyRequest().authenticated()
+                        .anyRequest().denyAll()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
                 .build();
@@ -74,11 +75,35 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
+    public SecurityFilterChain swaggerDocsSecurityFilterChain(HttpSecurity http) throws Exception {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher docsPaths = new OrRequestMatcher(
+                paths.matcher("/swagger-ui/**"),
+                paths.matcher("/swagger-ui.html"),
+                paths.matcher("/v3/api-docs/**")
+        );
+
+        SecurityHeaders.applyBaseHeaders(http);
+        return http
+                .securityMatcher(docsPaths)
+                .authorizeHttpRequests(auth -> auth.anyRequest().hasRole("ADMIN"))
+                .formLogin(login -> login.loginPage("/login").successHandler(roleAwareLoginSuccessHandler()))
+                .build();
+    }
+
+    @Bean
+    @Order(3)
     public SecurityFilterChain adminAndOpsSecurityFilterChain(HttpSecurity http) throws Exception {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        SecurityHeaders.applyStrictAppHeaders(http);
         return http
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(paths.matcher(HttpMethod.GET, "/css/**")).permitAll()
+                        .requestMatchers(
+                                paths.matcher(HttpMethod.GET, "/css/**"),
+                                paths.matcher(HttpMethod.HEAD, "/css/**"),
+                                paths.matcher(HttpMethod.GET, "/js/**"),
+                                paths.matcher(HttpMethod.HEAD, "/js/**")
+                        ).permitAll()
                         .requestMatchers(paths.matcher("/actuator/health"), paths.matcher("/actuator/health/**")).permitAll()
                         .requestMatchers(paths.matcher("/login"), paths.matcher("/error")).permitAll()
                         .requestMatchers(paths.matcher("/clerk"), paths.matcher("/clerk/**")).hasAnyRole("CLERK", "ADMIN")
@@ -89,14 +114,13 @@ public class SecurityConfig {
                                 paths.matcher("/actuator/metrics"),
                                 paths.matcher("/actuator/metrics/**")
                         ).hasRole("ADMIN")
-                        .requestMatchers(
-                                paths.matcher("/swagger-ui/**"),
-                                paths.matcher("/swagger-ui.html"),
-                                paths.matcher("/v3/api-docs/**")
-                        ).hasRole("ADMIN")
                         .anyRequest().denyAll()
                 )
-                .formLogin(login -> login.successHandler(roleAwareLoginSuccessHandler()))
+                .formLogin(login -> login
+                        .loginPage("/login")
+                        .successHandler(roleAwareLoginSuccessHandler())
+                        .permitAll()
+                )
                 .logout(Customizer.withDefaults())
                 .build();
     }

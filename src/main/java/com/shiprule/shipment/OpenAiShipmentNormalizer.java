@@ -1,7 +1,6 @@
 package com.shiprule.shipment;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shiprule.config.AiJsonDecoder;
 import org.springframework.ai.chat.client.ChatClient;
 
 public class OpenAiShipmentNormalizer implements ShipmentNormalizer {
@@ -28,12 +27,11 @@ public class OpenAiShipmentNormalizer implements ShipmentNormalizer {
             """;
 
     private final ChatClient chatClient;
-    private final ObjectMapper strictObjectMapper;
+    private final AiJsonDecoder jsonDecoder;
 
-    public OpenAiShipmentNormalizer(ChatClient chatClient, ObjectMapper objectMapper) {
+    public OpenAiShipmentNormalizer(ChatClient chatClient, AiJsonDecoder jsonDecoder) {
         this.chatClient = chatClient;
-        this.strictObjectMapper = objectMapper.copy()
-                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+        this.jsonDecoder = jsonDecoder;
     }
 
     @Override
@@ -43,26 +41,6 @@ public class OpenAiShipmentNormalizer implements ShipmentNormalizer {
                 .user(rawText)
                 .call()
                 .content();
-        if (content == null || content.isBlank()) {
-            throw new IllegalStateException("AI provider returned an empty shipment normalization response.");
-        }
-        String json = stripMarkdownFence(content.trim());
-        try {
-            return strictObjectMapper.readValue(json, NormalizedShipment.class);
-        } catch (Exception ex) {
-            // Avoid echoing raw provider text into exception messages or logs to minimize PII exposure.
-            throw new IllegalStateException("AI shipment normalization output did not conform to expected JSON contract.");
-        }
-    }
-
-    private String stripMarkdownFence(String raw) {
-        if (raw.startsWith("```")) {
-            int firstNewline = raw.indexOf('\n');
-            int lastFence = raw.lastIndexOf("```");
-            if (firstNewline > 0 && lastFence > firstNewline) {
-                return raw.substring(firstNewline + 1, lastFence).trim();
-            }
-        }
-        return raw;
+        return jsonDecoder.decode(content, NormalizedShipment.class, "shipment normalization");
     }
 }

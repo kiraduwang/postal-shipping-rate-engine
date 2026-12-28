@@ -58,6 +58,9 @@ public class OutboxEvent {
     @Column(name = "retry_count", nullable = false)
     private int retryCount = 0;
 
+    @Column(name = "replay_count", nullable = false)
+    private int replayCount = 0;
+
     @Column(name = "last_error", length = 500)
     private String lastError;
 
@@ -69,6 +72,12 @@ public class OutboxEvent {
 
     @Column(name = "next_attempt_at")
     private Instant nextAttemptAt;
+
+    @Column(name = "last_replayed_at")
+    private Instant lastReplayedAt;
+
+    @Column(name = "last_replayed_by", length = 255)
+    private String lastReplayedBy;
 
     @Column(name = "occurred_at", nullable = false)
     private Instant occurredAt;
@@ -175,6 +184,14 @@ public class OutboxEvent {
         this.retryCount = retryCount;
     }
 
+    public int getReplayCount() {
+        return replayCount;
+    }
+
+    public void setReplayCount(int replayCount) {
+        this.replayCount = replayCount;
+    }
+
     public String getLastError() {
         return lastError;
     }
@@ -205,6 +222,22 @@ public class OutboxEvent {
 
     public void setNextAttemptAt(Instant nextAttemptAt) {
         this.nextAttemptAt = nextAttemptAt;
+    }
+
+    public Instant getLastReplayedAt() {
+        return lastReplayedAt;
+    }
+
+    public void setLastReplayedAt(Instant lastReplayedAt) {
+        this.lastReplayedAt = lastReplayedAt;
+    }
+
+    public String getLastReplayedBy() {
+        return lastReplayedBy;
+    }
+
+    public void setLastReplayedBy(String lastReplayedBy) {
+        this.lastReplayedBy = lastReplayedBy;
     }
 
     public Instant getOccurredAt() {
