@@ -26,15 +26,24 @@
 
 ## What Is This? (Explained Simply)
 
-Imagine working the front counter at a post office. A customer walks up with a box and says, *"I want to ship this 2-pound box from Boston to Los Angeles, and it has two shirts and a spare lithium battery inside."*
+Imagine working at a post office counter. Instead of clicking through separate legacy screens for every package detail and memorizing hazardous-material rules, a clerk can type one plain sentence:
 
-**ShipRule Engine** is the backend brain and counter screen that handles all of that safely in seconds:
+> "2 lb box, 24x18x12 inches, from Boston 02108 to Los Angeles 90001, with two shirts and a spare lithium battery."
 
-- **Calculates fair shipping prices automatically:** Uses the package's **weight**, **box size** (big lightweight boxes get charged for the truck space they take up — called *dimensional weight*), and **distance** (ZIP code zones 1–8) to compare every shipping option side by side.
-- **Blocks dangerous items from airplanes:** Pure Java safety rules automatically catch restricted items (like spare lithium batteries, spray paint, or gasoline), lock out air-shipping options, and send unclear packages to a human supervisor for review.
-- **Lets managers test price changes safely before going live:** Managers can run a **What-If Price Simulator** to preview how a rate change affects real packages before saving, and the database stops two managers from accidentally overwriting each other.
-- **Never loses a receipt or audit trail:** Every quote and rate edit is saved in PostgreSQL and sent through Apache Kafka into a searchable audit log. If Kafka ever goes down temporarily, an **Outbox Recovery Monitor** lets operators replay failed messages cleanly with zero duplicates.
-- **Works in Light Mode and Dark Mode with zero bloated frontends:** Built with pure HTML, Material Design 3 CSS, and one tiny 65-line script under a strict Content Security Policy (zero external CDNs, zero React/Node build tools).
+**ShipRule Engine fills in the form, compares every shipping price, and blocks the battery from air travel.**
+
+Here is why this bounded AI setup works in the real world:
+
+- **AI reads. The clerk verifies.** Optional AI pulls structured shipment details out of everyday language (and deterministic Java extracts box dimensions). The clerk must verify automatically filled pricing fields before issuing a quote.
+- **Java calculates and enforces the rules.** Pure Java calculates exact prices using weight, box size (dimensional weight), and shipping zones based on the first three ZIP digits, and locks restricted items out of air shipping. **AI never sets prices or approves hazardous items.**
+- **Works even when AI is offline.** If AI is disabled, unconfigured, or times out, local Java parsing extracts what it can and routes uncertain shipments to a human supervisor for review.
+
+Beyond the front counter:
+
+- **Test prices before changing them.** Managers preview What-If rates across benchmark parcels without going live or overwriting another manager's edits.
+- **Keep a durable audit trail.** PostgreSQL records quotes and rate changes, Kafka delivers audit events without duplicates, and the Outbox Recovery Monitor lets operators replay failed deliveries.
+- **Connect old and new systems.** Modern REST APIs and legacy XML/SOAP share the exact same Java pricing engine.
+- **Light and Dark Mode without frontend bloat.** Pure HTML, Material Design 3 CSS, and one tiny vanilla JavaScript file under a strict Content Security Policy.
 
 > **Disclaimer:** Seeded shipping rates, ZIP3 postal zone pairs, dimensional divisor (`166`), and keyword hazard rules are **illustrative USPS-inspired demonstration data** and do not represent official USPS postage tables, Publication 52 mailability certification, or CASS/DPV address verification.
 
