@@ -7,11 +7,20 @@
     <img src="https://github.com/kiraduwang/postal-shipping-rate-engine/actions/workflows/ci.yml/badge.svg" alt="CI Status">
   </a>
   <img src="https://img.shields.io/badge/Java-21-0B57D0?style=flat-square" alt="Java 21">
+  <img src="https://img.shields.io/badge/SQL-PostgreSQL_16-102A43?style=flat-square" alt="SQL / PostgreSQL 16">
+  <img src="https://img.shields.io/badge/XML_%2F_SOAP-Spring--WS-1E3A5F?style=flat-square" alt="XML / SOAP">
+  <img src="https://img.shields.io/badge/HTML5_%7C_CSS3_%7C_JS-Material_3-0B57D0?style=flat-square" alt="HTML5 CSS3 JS">
   <img src="https://img.shields.io/badge/Spring_Boot-3.5-065F46?style=flat-square" alt="Spring Boot 3.5">
-  <img src="https://img.shields.io/badge/PostgreSQL-16-102A43?style=flat-square" alt="PostgreSQL 16">
   <img src="https://img.shields.io/badge/Apache_Kafka-KRaft-1E3A5F?style=flat-square" alt="Apache Kafka KRaft">
+  <img src="https://img.shields.io/badge/Security-OAuth2_JWT_%2B_CSP-065F46?style=flat-square" alt="OAuth2 JWT + Strict CSP">
+  <img src="https://img.shields.io/badge/Docker-Testcontainers-0B57D0?style=flat-square" alt="Docker & Testcontainers">
   <img src="https://img.shields.io/badge/Version-v2.0.0-065F46?style=flat-square" alt="v2.0.0">
 </p>
+
+> **Tech Stack at a Glance**
+> - **Languages:** Java 21 · SQL (PostgreSQL) · XML / XSD · HTML5 · CSS3 · Vanilla JavaScript
+> - **Backend & APIs:** Spring Boot 3.5 · Spring MVC REST (OpenAPI / RFC 9457) · Legacy SOAP (`Spring-WS` + WSDL/JAXB) · Spring Security (RS256 OAuth2 JWT + CSRF + Strict CSP) · Optional Spring AI
+> - **Data, Messaging & DevOps:** PostgreSQL 16 · Flyway · Spring Data JPA + Parameterized `JdbcTemplate` · Apache Kafka (KRaft) · Docker Compose · Maven · JUnit 5 + Testcontainers · GitHub Actions CI
 
 ---
 
